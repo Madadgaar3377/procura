@@ -104,9 +104,8 @@ def _make_ooxml(kind: str) -> bytes:
 @pytest.fixture()
 def r2_env(monkeypatch, tmp_path):
     engine = create_engine(
-        "sqlite:///:memory:",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
+        f"sqlite:///{tmp_path / 'r2-test.db'}",
+        connect_args={"check_same_thread": False, "timeout": 10},
     )
     Base.metadata.create_all(engine)
     SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)

@@ -42,6 +42,8 @@ def flow(monkeypatch):
     def publish():
         response=client.post(f"/api/v1/rfqs/{ids['rfq']}/publish")
         assert response.status_code==200,response.text
+        from test_rfq_publish_matching_fallback import run_matching
+        run_matching(sessions)
         with sessions() as db:
             jobs=db.scalars(select(Outbox).where(Outbox.event=='rfq.invitation')).all()
             assert len(jobs)==1

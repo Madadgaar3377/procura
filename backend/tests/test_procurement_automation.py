@@ -51,10 +51,14 @@ def flow(request):
 def publish_and_prepare(client,sessions,ids):
     result=client.post(f"/api/v1/rfqs/{ids['rfq']}/publish")
     assert result.status_code==200,result.text
+    from test_rfq_publish_matching_fallback import run_matching
+    run_matching(sessions)
     with sessions() as db:
         jobs=db.scalars(select(Outbox.id).where(Outbox.event=='rfq.invitation')).all()
         assert len(jobs)==1
         assert process_batch(db,event_ids=jobs)==jobs
+        quote_jobs=db.scalars(select(Outbox.id).where(Outbox.event=='quotation.auto_prepare')).all()
+        assert process_batch(db,event_ids=quote_jobs,lane='quotations')==quote_jobs
         # Process a replay, even after it had been marked complete.
         job=db.get(Outbox,jobs[0]);job.status='pending';db.commit()
         assert process_batch(db,event_ids=jobs)==jobs
@@ -189,6 +193,8 @@ def test_submitted_quotation_is_preserved_and_supplier_can_resubmit_revision(flo
 def test_quotation_failure_isolates_notifications_and_retries_in_quotation_lane(flow,monkeypatch):
     client,sessions,ids=flow
     assert client.post(f"/api/v1/rfqs/{ids['rfq']}/publish").status_code==200
+    from test_rfq_publish_matching_fallback import run_matching
+    run_matching(sessions)
     from app.modules.quotations import automation
     original=automation.prepare_invitation_quote
     def fail(*args):raise RuntimeError('temporary preparation failure')

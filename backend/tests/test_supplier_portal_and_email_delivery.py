@@ -317,6 +317,8 @@ def test_notification_processing_reads_persisted_matching(env, monkeypatch):
     client, sessions, ids, sent = env
     response = client.post(f"/api/v1/rfqs/{ids['rfq']}/publish")
     assert response.status_code == 200
+    from test_rfq_publish_matching_fallback import run_matching
+    run_matching(sessions)
     from app.modules.matching import service as matching
     calls = []
     original = matching._match_batch
@@ -331,6 +333,8 @@ def test_notification_processing_reads_persisted_matching(env, monkeypatch):
 def test_closed_rfq_and_unqualified_supplier_are_not_notified(env):
     client, sessions, ids, sent = env
     client.post(f"/api/v1/rfqs/{ids['rfq']}/publish")
+    from test_rfq_publish_matching_fallback import run_matching
+    run_matching(sessions)
     with sessions() as db:
         db.get(RFQ, ids['rfq']).status = 'cancelled'
         db.commit()
@@ -622,6 +626,8 @@ def test_security_codes_are_not_held_behind_the_bulk_email_budget(env, monkeypat
 def test_worker_restart_recovers_leases_and_never_resends_uncertain_email(env):
     client, sessions, ids, sent = env
     client.post(f"/api/v1/rfqs/{ids['rfq']}/publish")
+    from test_rfq_publish_matching_fallback import run_matching
+    run_matching(sessions)
     with sessions() as db:
         invitation_job = db.scalar(select(Outbox).where(Outbox.event == 'rfq.invitation'))
         # Crashed worker: the job is still leased as processing with an expired lock.

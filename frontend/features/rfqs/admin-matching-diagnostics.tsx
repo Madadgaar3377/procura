@@ -63,7 +63,14 @@ type DiagnosticResponse = {
   reminders?: { requests?: number; suppliers_reminded?: number; recent?: { created_at: string | null; status: string; suppliers: number | null }[] };
   failed_job_reasons?: string[];
   matching_duration_ms?: number | null;
+  rfq_reference?: string | null;
+  buyer_org_name?: string | null;
+  matching_job_status?: string | null;
+  queue_wait_ms?: number | null;
+  matching_job_attempts?: number;
 };
+
+const ms = (value?: number | null) => value == null ? '—' : value >= 1000 ? `${(value / 1000).toFixed(1)} s` : `${Math.round(value)} ms`;
 
 // Candidate funnel, in pipeline order, computed by the backend from persisted results.
 const FUNNEL: [string, string, string][] = [
@@ -151,6 +158,24 @@ export function AdminMatchingDiagnostics({
 
       {d && (
         <>
+          <div className="diag-kpis">
+            <div className="diag-kpi">
+              <strong>{d.rfq_reference || '—'}</strong>
+              <span>{d.buyer_org_name || w('Buyer organization', 'منظمة المشتري')}</span>
+            </div>
+            <div className="diag-kpi">
+              <strong>{d.matching_job_status || w('No job', 'لا توجد مهمة')}</strong>
+              <span>{w('Job status', 'حالة المهمة')}{d.matching_job_attempts ? ` · ${d.matching_job_attempts} ${w('attempts', 'محاولات')}` : ''}</span>
+            </div>
+            <div className="diag-kpi">
+              <strong>{ms(d.queue_wait_ms)}</strong>
+              <span>{w('Queue waiting time', 'وقت الانتظار في الطابور')}</span>
+            </div>
+            <div className="diag-kpi">
+              <strong>{ms(d.matching_duration_ms)}</strong>
+              <span>{w('Matching execution time', 'وقت تنفيذ المطابقة')}</span>
+            </div>
+          </div>
           <div className="diag-kpis">
             <div className="diag-kpi">
               <strong>{d.rfq_items}</strong>

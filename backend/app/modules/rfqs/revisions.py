@@ -248,7 +248,7 @@ def publish_revision(rfq_id: str, revision_id: str, user: User = Depends(current
         # The existing indexed matcher evaluates previous matches plus candidates for
         # changed lines. Delivery stays in the outbox and never blocks this response.
         db.add(Outbox(event='rfq.published',
-            payload={'rfq_id': rfq.id, 'revision': revision.number,
+            payload={'rfq_id': rfq.id, 'buyer_org_id': rfq.buyer_org_id, 'revision': revision.number,
                      'matching_item_ids': revision.changes['matching_item_ids'],
                      'full_rematch': bool(MATCH_FIELDS & revision.changes['fields'].keys())},
             dedupe_key=f'rfq-revision-match:{rfq.id}:{revision.number}'))

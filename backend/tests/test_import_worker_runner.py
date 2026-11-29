@@ -60,3 +60,27 @@ def test_duplicate_dedicated_worker_exits_without_polling(monkeypatch, tmp_path)
         with pytest.raises(SystemExit) as exc:
             worker.main()
         assert exc.value.code == 75
+
+
+def test_notification_lane_does_not_poll_matching_or_imports(monkeypatch):
+    calls = []
+
+    class PollSession:
+        def in_transaction(self):return False
+        def close(self):pass
+
+    monkeypatch.setattr(worker, 'SessionLocal', PollSession)
+    monkeypatch.setattr(worker, 'process_outbox_batch',
+                        lambda db, lane: calls.append(lane) or [])
+    monkeypatch.setattr(worker, 'process_queued_material_imports',
+                        lambda db: pytest.fail('import lane was polled'))
+    assert worker.process_once(lane='notifications')
+    assert calls == ['notifications']
+
+
+def test_matching_fairness_groups_jobs_by_buyer_organization():
+    from app.notification_worker import fair_order
+    rows = [('a1', {'rfq_id': 'a1', 'buyer_org_id': 'buyer-a'}),
+            ('a2', {'rfq_id': 'a2', 'buyer_org_id': 'buyer-a'}),
+            ('b1', {'rfq_id': 'b1', 'buyer_org_id': 'buyer-b'})]
+    assert fair_order(rows, limit=2, share=1) == ['a1', 'b1']

@@ -26,7 +26,7 @@ def published(sessions, contacts=('text-plugs', 'exact-fittings')):
         db.commit()
     client = buyer_app(sessions)
     rfq_id, outcome = create_and_publish(client)
-    assert outcome['matching_status'] == 'completed'
+    assert outcome['matching_status'] == 'queued'
     run_worker(sessions)
     with sessions() as db:
         invitations = {inv.supplier_org_id: inv.id for inv in db.scalars(select(Invitation).where(Invitation.rfq_id == rfq_id))}

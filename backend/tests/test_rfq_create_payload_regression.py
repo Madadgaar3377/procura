@@ -177,6 +177,8 @@ def test_published_revision_stages_attachment_until_confirmation(env,monkeypatch
     created=e.client.post('/api/v1/rfqs',json=rfq([line()])).json()
     rfq_id=created['rfq']['id'];item_id=created['items'][0]['id']
     assert e.client.post(f'/api/v1/rfqs/{rfq_id}/publish').status_code==200
+    from test_rfq_publish_matching_fallback import run_matching
+    run_matching(e.db)
     staged=e.client.post(f'/api/v1/rfqs/{rfq_id}/revisions',json={
         'expected_revision':0,'attachment_changes':True,
         'rfq':rfq([line(id=item_id)],client_request_id=None)})
@@ -266,6 +268,8 @@ def test_revision_notice_uses_company_contact_without_private_employee_contact(e
         db.add(Contact(org_id=org.id,name='Private employee',email='private@example.com',is_primary=False))
         db.commit()
     assert e.client.post(f'/api/v1/rfqs/{rfq_id}/publish').status_code==200
+    from test_rfq_publish_matching_fallback import run_matching
+    run_matching(e.db)
     staged=e.client.post(f'/api/v1/rfqs/{rfq_id}/revisions',json={
         'expected_revision':0,'rfq':rfq([line(id=item_id,quantity='20')],client_request_id=None)})
     assert staged.status_code==201,staged.text
@@ -304,6 +308,8 @@ def test_single_and_multi_discipline_rfqs_persist_and_match(env):
         assert db.scalar(select(func.count()).select_from(RFQItem).where(RFQItem.rfq_id == multi_id)) == 3
     published = e.client.post(f'/api/v1/rfqs/{multi_id}/publish')
     assert published.status_code == 200, published.text
+    from test_rfq_publish_matching_fallback import run_matching
+    run_matching(e.db)
     with e.db() as db:
         invited = set(db.scalars(select(Invitation.supplier_org_id).where(Invitation.rfq_id == multi_id)))
         assert {'sup-el-org', 'sup-cv-org', 'sup-me-org'} <= invited, invited

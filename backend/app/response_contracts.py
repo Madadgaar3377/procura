@@ -406,6 +406,12 @@ class MatchingDiagnosticOut(ResponseModel):
     subcategory_matches: int = 0
     main_category_matches: int = 0
     matching_duration_ms: float | None = None
+    rfq_reference: str | None = None
+    buyer_org_id: str | None = None
+    buyer_org_name: str | None = None
+    matching_job_status: str | None = None
+    queue_wait_ms: float | None = None
+    matching_job_attempts: int = 0
     delivery_summary: dict[str, int] = Field(default_factory=dict)
     invitation_statuses: dict[str, int] = Field(default_factory=dict)
     quotation_statuses: dict[str, int] = Field(default_factory=dict)

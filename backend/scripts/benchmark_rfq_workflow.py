@@ -241,7 +241,13 @@ def run_scale_tier(num_suppliers: int) -> dict:
             from app.modules.matching.router import results as get_results
             buyer = db.scalar(select(User).where(User.username == 'bench_buyer'))
             t_res_start = time.perf_counter()
-            res_payload = get_results(rfq_id, limit=25, offset=0, user=buyer, db=db)
+            res_payload = get_results(
+                rfq_id, limit=25, offset=0, view='filtered', q=None,
+                match_type=None, discipline=None, main_category_id=None,
+                subcategory_id=None, location=None, brand=None, quotation=None,
+                sort='relevance', invitation_limit=None, invitation_offset=None,
+                user=buyer, db=db,
+            )
             results_api_ms = (time.perf_counter() - t_res_start) * 1000.0
 
         # Never run provider workers from a performance benchmark. The isolated

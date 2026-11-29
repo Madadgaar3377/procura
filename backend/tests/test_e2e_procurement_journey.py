@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -14,6 +14,7 @@ from app.database import Base, get_db
 from app.models import (
     Capability,
     Category,
+    Invitation,
     Material,
     MeasurementUnit,
     Member,
@@ -141,13 +142,13 @@ def test_complete_procurement_journey_buyer_to_supplier_to_closure():
             # 3. Publish -> fast matching -> supplier invitation
             pub_res = client.post(f'/rfqs/{rfq_id}/publish')
             assert pub_res.status_code == 200, pub_res.text
-            assert pub_res.json()['matched_suppliers'] == 1
-            assert pub_res.json()['invited_suppliers'] == 1
+            assert pub_res.json()['matching_status'] == 'queued'
 
             # Process outbox to dispatch email/SMS invitation
             with SessionLocal() as db:
                 process_batch(db, limit=50)
                 process_batch(db, limit=50)
+                assert db.scalar(select(func.count()).select_from(Invitation).where(Invitation.rfq_id == rfq_id)) == 1
 
             # 4. Supplier checks invitations and accepts
             with SessionLocal() as db:

@@ -5,9 +5,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
-from sqlalchemy.orm import sessionmaker
-from sqlalchemy.exc import IntegrityError, OperationalError
-import time
+from sqlalchemy.exc import IntegrityError
 
 from app.database import get_db
 from app.models import RFQ, RFQRevision, Category, Invitation, Material, MeasurementUnit, Member, Organization, Outbox, RFQItem, User
@@ -214,36 +212,15 @@ def publish(rfq_id:str,user:User=Depends(current_user),db:Session=Depends(get_db
     rfq.status='published';rfq.published_at=datetime.now(UTC)
     existing_pub=db.scalar(select(Outbox).where(Outbox.dedupe_key==f'rfq-published:{rfq.id}'))
     if not existing_pub:
-        db.add(Outbox(event='rfq.published',payload={'rfq_id':rfq.id,'revision':int(rfq.revision or 0)},dedupe_key=f'rfq-published:{rfq.id}'))
+        db.add(Outbox(event='rfq.published',payload={'rfq_id':rfq.id,'buyer_org_id':rfq.buyer_org_id,
+            'revision':int(rfq.revision or 0)},dedupe_key=f'rfq-published:{rfq.id}'))
     audit(db,user,'rfq.published',rfq.buyer_org_id,rfq.id)
     db.commit()
 
-    # Matching runs immediately after publication commits, page by page, until the
-    # configured time budget is spent. Any remainder continues in the durable outbox.
-    # Notifications and quotation drafts are queued jobs and never block this step.
-    initial_matching=None
-    from app.config import get_settings
-    from app.modules.matching.service import run_matching_job
-    job_id=db.scalar(select(Outbox.id).where(Outbox.dedupe_key==f'rfq-published:{rfq_id}'))
-    for attempt in range(3):
-        try:
-            # A leased job belongs to the worker; the helper skips it instead of
-            # overwriting the worker's cursor.
-            initial_matching=run_matching_job(db.get_bind(),job_id,
-                time_budget=get_settings().matching_publish_time_budget_seconds) if job_id else None
-            break
-        except OperationalError as exc:
-            if getattr(getattr(exc,'orig',None),'sqlstate',None) not in {'55P03','40P01','40001'} or attempt==2:
-                log.exception('Initial RFQ matching failed rfq_id=%s',rfq_id)
-                break
-        except Exception:
-            log.exception('Initial RFQ matching failed rfq_id=%s',rfq_id)
-            break
-        time.sleep(0.05*(attempt+1))
-
+    # The committed outbox row is the matching job. Publication never waits for
+    # candidate retrieval, supplier scoring, quotation drafting or delivery.
     return {'rfq_id':rfq_id,'status':'published','next':'Supplier matching queued',
-            'matching_status':('processing' if initial_matching and initial_matching.get('next_cursor') else 'completed') if initial_matching is not None else 'queued',
-            **({'matched_suppliers':initial_matching['eligible_suppliers'],'invited_suppliers':initial_matching['new_invitations']} if initial_matching is not None else {})}
+            'matching_status':'queued'}
 
 @router.post('/{rfq_id}/close',response_model=RFQOut)
 def close(rfq_id:str,user:User=Depends(current_user),db:Session=Depends(get_db)):

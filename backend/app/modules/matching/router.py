@@ -152,8 +152,17 @@ def admin_diagnostics(rfq_id:str,user:User=Depends(current_user),db:Session=Depe
                'recent':[{'created_at':job.created_at.isoformat() if job.created_at else None,'status':job.status,
                           'suppliers':len(job.payload.get('invitation_ids') or []) or None} for job in reminder_jobs]}
     failed_reasons=[f"{job.status}: {job.last_error}" for job in job_rows if job.last_error]
+    # Operational job metrics for the oversight header, from the latest persisted job.
+    latest_job=job_rows[0] if job_rows else None
+    latest_payload=(latest_job.payload or {}) if latest_job else {}
+    buyer_org=db.get(Organization,rfq.buyer_org_id)
     return {
-        'rfq_id':rfq.id,'rfq_items':len(items),'classified_items':sum(1 for s in scopes if s['main']),'unclassified_items':sum(1 for s in scopes if not s['main']),
+        'rfq_id':rfq.id,'rfq_reference':rfq.reference,'buyer_org_id':rfq.buyer_org_id,
+        'buyer_org_name':buyer_org.name if buyer_org else None,
+        'matching_job_status':latest_job.status if latest_job else None,
+        'queue_wait_ms':latest_payload.get('queue_wait_ms'),
+        'matching_job_attempts':int(latest_job.attempts or 0) if latest_job else 0,
+        'rfq_items':len(items),'classified_items':sum(1 for s in scopes if s['main']),'unclassified_items':sum(1 for s in scopes if not s['main']),
         'active_suppliers_checked':int(db.scalar(select(func.count()).select_from(Organization).where(Organization.is_supplier.is_(True),Organization.is_active.is_(True),Organization.id!=rfq.buyer_org_id)) or 0),
         'category_candidate_organizations':evaluated,
         'approved_matching_capabilities':statuses.get('eligible',0)+statuses.get('partial',0),

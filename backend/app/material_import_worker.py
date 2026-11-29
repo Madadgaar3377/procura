@@ -3,6 +3,7 @@
 Run separately from the API:
   python -m app.material_import_worker --lane matching --interval 0.5
   python -m app.material_import_worker --lane quotations --interval 1
+  python -m app.material_import_worker --lane notifications --interval 1
   python -m app.material_import_worker --lane events --interval 1
   python -m app.material_import_worker --lane email --interval 2
   python -m app.material_import_worker --lane sms --interval 2
@@ -26,7 +27,7 @@ from app.modules.rfqs.imports import process_rfq_import_jobs
 from app.notification_worker import process_batch as process_outbox_batch
 
 
-OUTBOX_LANES = ('matching', 'email', 'sms', 'quotations', 'events')
+OUTBOX_LANES = ('matching', 'email', 'sms', 'quotations', 'events', 'notifications')
 
 
 def _pool_has_import_headroom() -> bool:
@@ -161,7 +162,7 @@ def main() -> None:
                         help='Only process outbox events (matching, invitations, quotations, notifications)')
     parser.add_argument('--lane', default='all', choices=('all', 'imports', *OUTBOX_LANES),
                         help='Run one workload lane. all = legacy single process; '
-                             'imports = bulk import queues only; matching/email/sms/quotations/events = one outbox lane')
+                             'imports = bulk import queues only; other choices isolate outbox workloads')
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO)
     logger = logging.getLogger(__name__)

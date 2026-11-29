@@ -388,7 +388,9 @@ def test_unresolved_matching_does_not_call_ai_or_invent_supplier_evidence():
 
 def test_excel_bulk_upload_auto_classifies_custom_pumps_and_filters(tmp_path, monkeypatch):
     SessionLocal, client, _active_user, ids = _build_env()
-    monkeypatch.setenv('IMPORT_STORAGE_DIR', str(tmp_path))
+    from app.import_storage import LocalImportStorage
+    storage = LocalImportStorage(str(tmp_path))
+    monkeypatch.setattr('app.modules.rfqs.imports.get_import_storage', lambda: storage)
 
     wb = Workbook()
     ws = wb.active

@@ -111,8 +111,8 @@ def test_publish_then_worker_matches_exactly_what_a_full_evaluation_finds(env, m
     monkeypatch.setattr(get_settings(), 'matching_publish_time_budget_seconds', 0)
     monkeypatch.setattr(get_settings(), 'matching_worker_time_budget_seconds', 1)
     rfq_id, published = create_and_publish(client)
-    assert published['matching_status'] == 'processing'
-    assert published['matched_suppliers'] <= 10
+    assert published['matching_status'] == 'queued'
+    assert 'matched_suppliers' not in published
 
     run_worker(sessions)
 
@@ -159,7 +159,9 @@ def test_invitation_job_evaluates_once_and_records_the_exact_skip_reason(env, mo
     sessions, _, _ = env
     client = buyer_app(sessions)
     rfq_id, published = create_and_publish(client)
-    assert published['matching_status'] == 'completed'
+    assert published['matching_status'] == 'queued'
+    with sessions() as db:
+        process_batch(db, lane='matching')
     with sessions() as db:
         # The supplier is suspended after its invitation was queued.
         db.get(Organization, 'text-plugs').verified_status = 'suspended'
@@ -188,6 +190,8 @@ def test_worker_poll_stops_claiming_after_its_time_budget(env, monkeypatch):
     sessions, _, _ = env
     client = buyer_app(sessions)
     rfq_id, _ = create_and_publish(client)
+    with sessions() as db:
+        process_batch(db, lane='matching')
     with sessions() as db:
         queued = db.scalar(select(func.count()).select_from(Outbox).where(
             Outbox.event == 'rfq.invitation', Outbox.status == 'pending'))
