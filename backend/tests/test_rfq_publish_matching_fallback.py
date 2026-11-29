@@ -49,14 +49,26 @@ def setup_matching_app(delivery_city='', *, engine=None):
     return TestClient(app),sessions,engine,ids
 
 
+def run_matching(sessions):
+    from app.notification_worker import process_batch
+    for _ in range(20):
+        with sessions() as db:
+            process_batch(db, lane='matching')
+        with sessions() as db:
+            job=db.scalar(select(Outbox).where(Outbox.event=='rfq.published').order_by(Outbox.created_at.desc()))
+            if job and job.status=='processed':return
+    raise AssertionError('matching worker did not finish')
+
+
 def test_publish_runs_bounded_match_without_waiting_for_outbox_worker():
     client,sessions,engine,ids=setup_matching_app('')
     try:
         response=client.post(f"/api/v1/rfqs/{ids['rfq']}/publish")
         assert response.status_code==200,response.text
-        assert response.json()['matching_status']=='completed'
-        assert response.json()['matched_suppliers']==1
-        assert response.json()['invited_suppliers']==1
+        assert response.json()['matching_status']=='queued'
+        with sessions() as db:
+            assert db.scalar(select(RFQMatch.id).where(RFQMatch.rfq_id==ids['rfq'])) is None
+        run_matching(sessions)
         with sessions() as db:
             match=db.scalar(select(RFQMatch).where(RFQMatch.rfq_id==ids['rfq'],RFQMatch.supplier_org_id==ids['supplier']))
             invitation=db.scalar(select(Invitation).where(Invitation.rfq_id==ids['rfq'],Invitation.supplier_org_id==ids['supplier']))
@@ -81,6 +93,7 @@ def test_buyer_filtered_and_total_matches_are_separate_persisted_views():
     client,sessions,engine,ids=setup_matching_app('Riyadh')
     try:
         assert client.post(f"/api/v1/rfqs/{ids['rfq']}/publish").status_code==200
+        run_matching(sessions)
         filtered=client.get(f"/api/v1/matching/rfqs/{ids['rfq']}/results?view=filtered")
         total=client.get(f"/api/v1/matching/rfqs/{ids['rfq']}/results?view=total")
         assert filtered.status_code==total.status_code==200
@@ -136,7 +149,7 @@ def test_recovery_resets_old_revision_cursor_without_duplicate_job():
 
 def test_publication_continues_in_durable_batches_without_duplicate_invitations(monkeypatch):
     from app.config import get_settings
-    # Exhaust the synchronous budget after one small page so the durable job must continue.
+    # A small page size must still finish through the durable worker.
     monkeypatch.setattr(get_settings(),'matching_batch_size',5)
     monkeypatch.setattr(get_settings(),'matching_publish_time_budget_seconds',0)
     client,sessions,engine,ids=setup_matching_app('')
@@ -152,10 +165,10 @@ def test_publication_continues_in_durable_batches_without_duplicate_invitations(
             db.commit()
         response=client.post(f"/api/v1/rfqs/{ids['rfq']}/publish")
         assert response.status_code==200,response.text
-        assert response.json()['matching_status']=='processing'
+        assert response.json()['matching_status']=='queued'
         with sessions() as db:
             job=db.scalar(select(Outbox).where(Outbox.dedupe_key==f"rfq-published:{ids['rfq']}"))
-            assert job.status=='pending' and job.payload.get('cursor')
+            assert job.status=='pending' and not job.payload.get('cursor')
         from app.worker import process_batch
         for _ in range(10):
             with sessions() as db:
@@ -179,8 +192,8 @@ def test_delivery_city_mismatch_is_reported_and_not_counted_as_match():
     try:
         response=client.post(f"/api/v1/rfqs/{ids['rfq']}/publish")
         assert response.status_code==200,response.text
-        assert response.json()['matched_suppliers']==0
-        assert response.json()['invited_suppliers']==0
+        assert response.json()['matching_status']=='queued'
+        run_matching(sessions)
         result=client.get(f"/api/v1/matching/rfqs/{ids['rfq']}/results")
         assert result.status_code==200,result.text
         data=result.json()
@@ -204,11 +217,15 @@ def test_admin_diagnostics_and_rerun_are_authorized_and_idempotent():
             actor=db.get(User,ids['user']);actor.is_admin=True;db.commit();db.refresh(actor)
         client.app.dependency_overrides[current_user]=lambda:actor
         assert client.post(f"/api/v1/rfqs/{ids['rfq']}/publish").status_code==200
+        run_matching(sessions)
         diagnostic=client.get(f"/api/v1/matching/admin/rfqs/{ids['rfq']}/diagnostics")
         assert diagnostic.status_code==200,diagnostic.text
         data=diagnostic.json()
         assert data['rfq_items']==1 and data['active_suppliers_checked']==1
         assert data['matches_created']==1 and data['invitations_created']==1
+        # Oversight header comes from persisted RFQ, buyer and job records.
+        assert data['rfq_reference'] and data['buyer_org_name']
+        assert data['matching_job_status']=='processed' and data['queue_wait_ms'] is not None
         rerun=client.post(f"/api/v1/matching/admin/rfqs/{ids['rfq']}/rerun?run_now=false")
         assert rerun.status_code==200,rerun.text
         assert rerun.json()['job_status']=='pending'
@@ -235,6 +252,7 @@ def test_pending_inactive_and_mismatched_capabilities_have_distinct_outcomes():
                 cap.confirmed=False
             db.commit()
         assert client.post(f"/api/v1/rfqs/{ids['rfq']}/publish").status_code==200
+        run_matching(sessions)
         result=client.get(f"/api/v1/matching/rfqs/{ids['rfq']}/results").json()
         assert result['matched_suppliers']==0 and result['matches']==[]
         with sessions() as db:assert db.scalar(select(RFQMatch.status).where(RFQMatch.rfq_id==ids['rfq']))=='pending_approval'
@@ -246,6 +264,7 @@ def test_pending_inactive_and_mismatched_capabilities_have_distinct_outcomes():
             org=db.get(Organization,ids['supplier']);org.is_active=False
             db.commit()
         assert client.post(f"/api/v1/rfqs/{ids['rfq']}/publish").status_code==200
+        run_matching(sessions)
         result=client.get(f"/api/v1/matching/rfqs/{ids['rfq']}/results").json()
         assert result['matched_suppliers']==0 and result['matches']==[]
         with sessions() as db:assert db.scalar(select(RFQMatch.status).where(RFQMatch.rfq_id==ids['rfq']))=='inactive'
@@ -263,6 +282,7 @@ def test_pending_inactive_and_mismatched_capabilities_have_distinct_outcomes():
                 cap.category_id=other.id if db.get(Category,cap.category_id).parent_id is None else other_sub.id
             db.commit()
         assert client.post(f"/api/v1/rfqs/{ids['rfq']}/publish").status_code==200
+        run_matching(sessions)
         result=client.get(f"/api/v1/matching/rfqs/{ids['rfq']}/results").json()
         assert result['matched_suppliers']==0 and result['progress']=='no_eligible_suppliers'
     finally:engine.dispose()
@@ -282,8 +302,8 @@ def test_publish_completes_all_pages_within_time_budget():
             db.commit()
         response=client.post(f"/api/v1/rfqs/{ids['rfq']}/publish")
         assert response.status_code==200,response.text
-        assert response.json()['matching_status']=='completed'
-        assert response.json()['invited_suppliers']==13
+        assert response.json()['matching_status']=='queued'
+        run_matching(sessions)
         with sessions() as db:
             job=db.scalar(select(Outbox).where(Outbox.dedupe_key==f"rfq-published:{ids['rfq']}"))
             assert job.status=='processed'

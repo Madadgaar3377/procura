@@ -383,9 +383,9 @@ def deliver_procurement(db, event, now):
 CONTACT_EVENTS=('contact.inquiry.support','contact.inquiry.ack')
 # Worker lanes over the one durable outbox table. Each lane runs as its own process
 # (systemd procura-worker@<lane>), so a slow SMTP server or SMS gateway can only delay
-# its own lane, never RFQ matching or invitation preparation. 'all' is the legacy
-# single-process mode and remains the default.
-LANES=('all','matching','email','sms','quotations','events')
+# its own lane, never RFQ matching. 'notifications' groups email, SMS, and
+# event preparation in one service; 'all' is the legacy single-process mode.
+LANES=('all','matching','email','sms','quotations','events','notifications')
 
 
 def lane_filter(lane):
@@ -398,6 +398,8 @@ def lane_filter(lane):
         'quotations':Outbox.event=='quotation.auto_prepare',
     }
     if lane=='all':return None
+    if lane=='notifications':
+        return or_(parts['email'],parts['sms'],and_(*(~condition for condition in parts.values())))
     if lane=='events':
         return and_(*(~condition for condition in parts.values()))
     if lane not in parts:raise ValueError(f'Unknown worker lane {lane!r}; use one of {", ".join(LANES)}')
@@ -450,26 +452,8 @@ def defer_paused_email(event,now):
 
 
 def prepare_invitation_with_isolated_quote(db,event):
-    """Invitation notice first-class; the automatic quotation draft cannot block it.
-
-    The draft is attempted in a savepoint (local database work only). If it fails, the
-    invitation notice still goes out and a separate quotation.auto_prepare job retries the
-    draft in the quotations lane.
-    """
+    """Prepare an invitation notice without running quotation work in this lane."""
     from app.modules.notifications.procurement import prepare
-    invitation_id=event.payload.get('invitation_id')
-    if event.event=='rfq.invitation' and invitation_id:
-        from app.modules.quotations.automation import prepare_invitation_quote
-        try:
-            with db.begin_nested():
-                prepare_invitation_quote(db,invitation_id)
-        except Exception as exc:  # noqa: BLE001 - quotation drafting must not block the invitation
-            log.warning('Automatic quotation draft deferred invitation=%s (%s)',invitation_id,type(exc).__name__)
-            key=f'quotation-auto-prepare:{invitation_id}'
-            if not db.scalar(select(Outbox.id).where(Outbox.dedupe_key==key)):
-                db.add(Outbox(event='quotation.auto_prepare',dedupe_key=key,
-                              payload={'invitation_id':invitation_id,'rfq_id':event.payload.get('rfq_id'),
-                                       'first_error':type(exc).__name__}))
     prepare(db,event)
 
 
@@ -488,7 +472,7 @@ def auto_prepare_quote(db,event):
 def isolation_key(payload):
     """Workload isolation: the buyer organization (or RFQ) a job belongs to."""
     payload=payload or {};context=payload.get('context') or {}
-    return str(context.get('buyer_org_id') or context.get('rfq_id') or payload.get('rfq_id') or payload.get('org_id') or '')
+    return str(context.get('buyer_org_id') or payload.get('buyer_org_id') or context.get('rfq_id') or payload.get('rfq_id') or payload.get('org_id') or '')
 
 
 def fair_order(rows,limit,share):
@@ -582,7 +566,12 @@ def _select_candidate_ids(db, base_eligible, limit: int, settings, now, lane: st
                 picked.extend(fair_order(d_rows, rem, settings.outbox_org_batch_share))
         return list(dict.fromkeys(picked))[:limit]
 
-    if lane in {'email', 'sms'}:
+    if lane == 'notifications':
+        # Keep control notices moving when a provider has exhausted its budget.
+        lane_cond = or_(lane_filter('events'),
+                        _delivery_lane_condition(db, 'email', settings, now, budgets),
+                        _delivery_lane_condition(db, 'sms', settings, now, budgets))
+    elif lane in {'email', 'sms'}:
         lane_cond = _delivery_lane_condition(db, lane, settings, now, budgets)
     else:
         lane_cond = lane_filter(lane)
@@ -600,7 +589,7 @@ def process_batch(db,limit=None,now=None,event_ids=None,lane='all'):
     now=core._utc(now or datetime.now(UTC))
     settings=get_settings()
     limit=limit or settings.outbox_batch_size
-    if event_ids is None and lane in {'all','events'}:
+    if event_ids is None and lane in {'all','events','notifications'}:
         from app.modules.notifications.procurement import schedule_reminders
         from app.modules.organizations.auto_approval import run_auto_approval_sweep
         from app.modules.procurement.sla import sweep as sla_sweep

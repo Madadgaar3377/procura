@@ -1,0 +1,21 @@
+[Unit]
+Description=Procumaterial notification and event worker
+After=network-online.target procura-backend.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=www-data
+WorkingDirectory=/var/www/procura/backend
+EnvironmentFile=/var/www/procura/backend/.env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/var/www/procura/venv/bin/python3 -m app.material_import_worker --lane notifications --interval 1
+Restart=on-failure
+RestartSec=5
+RestartPreventExitStatus=75
+TimeoutStopSec=120
+KillMode=control-group
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

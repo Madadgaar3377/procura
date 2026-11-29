@@ -29112,6 +29112,66 @@
             ],
             "title": "Matching Duration Ms"
           },
+          "rfq_reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rfq Reference"
+          },
+          "buyer_org_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buyer Org Id"
+          },
+          "buyer_org_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buyer Org Name"
+          },
+          "matching_job_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matching Job Status"
+          },
+          "queue_wait_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Queue Wait Ms"
+          },
+          "matching_job_attempts": {
+            "type": "integer",
+            "title": "Matching Job Attempts",
+            "default": 0
+          },
           "delivery_summary": {
             "additionalProperties": {
               "type": "integer"

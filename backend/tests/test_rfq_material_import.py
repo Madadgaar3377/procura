@@ -97,7 +97,9 @@ def test_exact_import_confirm_preserves_ids_decimals_and_publication_only_matchi
     response=e.client.post('/api/v1/rfqs',json=payload);assert response.status_code==201,response.text
     rfq=response.json();assert len(rfq['items'])==2 and rfq['rfq']['status']=='draft'
     published=e.client.post(f"/api/v1/rfqs/{rfq['rfq']['id']}/publish");assert published.status_code==200,published.text
-    assert published.json()['invited_suppliers']==1,published.text
+    assert published.json()['matching_status']=='queued',published.text
+    from test_rfq_publish_matching_fallback import run_matching
+    run_matching(e.db)
     assert e.client.post(f"/api/v1/rfqs/{rfq['rfq']['id']}/publish").status_code==200
     with e.db() as db:
         assert db.scalar(select(func.count()).select_from(Invitation))==1

@@ -213,8 +213,7 @@ class Settings(BaseSettings):
     r2_max_document_bytes: int = Field(default=26_214_400, ge=1)
     r2_allowed_origins: str = ''
     matching_batch_size: int = Field(default=2500, ge=MATCHING_BATCH_SIZE_FLOOR, le=20000)
-    # Publication evaluates candidate pages synchronously until this budget is spent;
-    # any remainder continues in the durable rfq.published job.
+    # Retained for deployment compatibility; publication now only queues matching.
     matching_publish_time_budget_seconds: float = Field(default=5.0, ge=0, le=30)
     # Each worker claim of a matching job runs pages until this budget (below the
     # outbox lease) is spent, then the job continues on the next poll.

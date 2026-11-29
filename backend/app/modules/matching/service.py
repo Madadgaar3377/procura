@@ -1593,34 +1593,28 @@ def _match_batch(
     notification_jobs_queued = len(outbox_rows)
     quotation_jobs_queued = 0
 
-    # Queue independent Private Price Book quotation jobs for suppliers with authorized automation.
+    # Prepare saved-rate drafts in the dedicated quotation lane for every
+    # invitation. The quotation service itself enforces price validity and
+    # submission authorization; suppliers without rates get no invented lines.
     dispatch_invs = [*invitations, *reinstated]
     if dispatch_invs:
-        dispatch_orgs = [inv.supplier_org_id for inv in dispatch_invs]
-        auto_orgs = set()
-        for oid, qa in db.execute(
-            select(Organization.id, Organization.quote_automation).where(Organization.id.in_(dispatch_orgs))
-        ).all():
-            if isinstance(qa, dict) and qa.get('enabled'):
-                auto_orgs.add(oid)
         for inv in dispatch_invs:
-            if inv.supplier_org_id in auto_orgs:
-                outbox_rows.append({
-                    'id': str(uuid4()),
-                    'created_at': now_utc,
-                    'event': 'quotation.auto_prepare',
-                    'dedupe_key': f'quotation-auto-prepare:{inv.id}',
-                    'status': 'pending',
-                    'attempts': 0,
-                    'status_checks': 0,
-                    'payload': {
-                        'invitation_id': inv.id,
-                        'rfq_id': rfq.id,
-                        'rfq_revision': current_rev,
-                        'supplier_org_id': inv.supplier_org_id,
-                    },
-                })
-                quotation_jobs_queued += 1
+            outbox_rows.append({
+                'id': str(uuid4()),
+                'created_at': now_utc,
+                'event': 'quotation.auto_prepare',
+                'dedupe_key': f'quotation-auto-prepare:{inv.id}',
+                'status': 'pending',
+                'attempts': 0,
+                'status_checks': 0,
+                'payload': {
+                    'invitation_id': inv.id,
+                    'rfq_id': rfq.id,
+                    'rfq_revision': current_rev,
+                    'supplier_org_id': inv.supplier_org_id,
+                },
+            })
+            quotation_jobs_queued += 1
 
     if outbox_rows:
         for chunk in _chunked(outbox_rows):
