@@ -33,6 +33,7 @@ from app.models import (
     RFQMatch,
     User,
 )
+from app.models import Brand, BrandAlias, SupplierBrandCategory, SupplierBrandPartner, SupplierProduct
 from app.modules.materials.service import normalize_text
 from app.modules.rfqs.material_matching import (
     PRODUCT_HEADS,
@@ -554,6 +555,67 @@ def _dialect_insert(db: Session, model):
     return sqlite_insert(model)
 
 
+
+def _catalog_ready(db: Session) -> bool:
+    from app.modules.supplier_catalog.service import catalog_tables_ready
+    return catalog_tables_ready(db)
+
+
+def _brand_key(value: str) -> str:
+    from app.modules.supplier_catalog.service import normalize_brand
+    return normalize_brand(value)
+
+
+def _catalog_brand_evidence(db: Session, org_ids: list[str]) -> dict[str, dict]:
+    """Canonical brand evidence: product-specific brand mappings and category-scoped partners.
+
+    Two bounded set queries (plus one for aliases) for all candidate suppliers; no per-supplier
+    queries. Supplier-level partners without categories are deliberately not product evidence.
+    """
+    out: dict[str, dict] = {}
+    brand_ids: set[str] = set()
+    product_rows = []
+    partner_rows = []
+    for start in range(0, len(org_ids), 900):
+        chunk = org_ids[start:start + 900]
+        product_rows += db.execute(
+            select(SupplierProduct.org_id, SupplierProduct.material_id, SupplierProduct.category_id,
+                   Material.main_category_id, Category.parent_id, SupplierProduct.brand_id)
+            .join(Material, Material.id == SupplierProduct.material_id)
+            .join(Category, Category.id == SupplierProduct.category_id)
+            .where(SupplierProduct.org_id.in_(chunk), SupplierProduct.status == 'active',
+                   SupplierProduct.brand_id.is_not(None))
+        ).all()
+        partner_rows += db.execute(
+            select(SupplierBrandPartner.org_id, SupplierBrandPartner.brand_id, SupplierBrandCategory.category_id)
+            .join(SupplierBrandCategory, SupplierBrandCategory.partner_id == SupplierBrandPartner.id)
+            .where(SupplierBrandPartner.org_id.in_(chunk))
+        ).all()
+    brand_ids = {row.brand_id for row in product_rows} | {row.brand_id for row in partner_rows}
+    if not brand_ids:
+        return out
+    names: dict[str, set[str]] = {}
+    ids = sorted(brand_ids)
+    for start in range(0, len(ids), 900):
+        chunk = ids[start:start + 900]
+        for brand_id, name, normalized in db.execute(select(Brand.id, Brand.name, Brand.normalized_name).where(Brand.id.in_(chunk))):
+            names.setdefault(brand_id, set()).update({name.strip().casefold(), normalized})
+        for brand_id, alias, normalized in db.execute(
+            select(BrandAlias.brand_id, BrandAlias.alias, BrandAlias.normalized_alias).where(BrandAlias.brand_id.in_(chunk))
+        ):
+            names.setdefault(brand_id, set()).update({alias.strip().casefold(), normalized})
+    for row in product_rows:
+        entry = out.setdefault(row.org_id, {'products': [], 'partners': []})
+        entry['products'].append((row.material_id, row.category_id, row.main_category_id or row.parent_id or row.category_id,
+                                  names.get(row.brand_id, set())))
+    partner_categories: dict[tuple[str, str], set[str]] = {}
+    for row in partner_rows:
+        partner_categories.setdefault((row.org_id, row.brand_id), set()).add(row.category_id)
+    for (org_id, brand_id), categories in partner_categories.items():
+        out.setdefault(org_id, {'products': [], 'partners': []})['partners'].append((categories, names.get(brand_id, set())))
+    return out
+
+
 def _match_batch(
     db: Session,
     rfq: RFQ,
@@ -657,8 +719,11 @@ def _match_batch(
     if scope_mains:
         branches.append(select(Capability.org_id.label('id')).where(
             Capability.category_id.in_(scope_mains)))
+    catalog_ready = _catalog_ready(db)
     if discovery_terms:
         branches.append(select(Capability.org_id.label('id')).where(like(Capability.trade_keywords, discovery_terms)))
+        if catalog_ready:
+            branches.append(select(Capability.org_id.label('id')).where(like(Capability.auto_keywords, discovery_terms)))
         branches.append(select(PriceBookItem.org_id.label('id')).where(
             PriceBookItem.active.is_(True), like(PriceBookItem.supplier_description, discovery_terms)))
         branches.append(select(ImportedSupplierTrade.org_id.label('id')).where(
@@ -703,7 +768,7 @@ def _match_batch(
     )
     org_cols = [
         Organization.id, Organization.name, Organization.city, Organization.country,
-        Organization.is_active, Organization.is_supplier, Organization.verified_status,
+        Organization.is_active, Organization.is_supplier, Organization.verified_status, Organization.profile_status,
     ]
     if need_semantic_desc:
         org_cols.append(Organization.description)
@@ -712,7 +777,7 @@ def _match_batch(
         orgs[row.id] = SimpleNamespace(
             id=row.id, name=row.name, city=row.city, country=row.country,
             is_active=row.is_active, is_supplier=row.is_supplier, verified_status=row.verified_status,
-            description=getattr(row, 'description', None),
+            profile_status=row.profile_status, description=getattr(row, 'description', None),
         )
 
     caps_by_org: dict[str, list[SimpleNamespace]] = {}
@@ -723,10 +788,11 @@ def _match_batch(
     if postgres:
         # Single PostgreSQL query fetches capabilities + matched material_ids + array lengths at once.
         rel_clause = ' AND c.category_id = ANY(:related)' if filter_related else ''
+        auto_column = 'c.auto_keywords' if catalog_ready else "'' AS auto_keywords"
         if all_evidence_ids:
             sql = text(
                 'SELECT c.id, c.org_id, c.category_id, c.city, c.qualifications, c.brands, '
-                'c.trade_keywords, c.mapping_source, c.confirmed, c.accepts_rfqs, c.eligibility_status, '
+                f'c.trade_keywords, {auto_column}, c.mapping_source, c.confirmed, c.accepts_rfqs, c.eligibility_status, '
                 'CASE WHEN c.material_ids::jsonb ?| :ids '
                 '  THEN ARRAY(SELECT v FROM jsonb_array_elements_text(c.material_ids::jsonb) v WHERE v = ANY(:ids)) '
                 '  ELSE ARRAY[]::text[] END AS matched_links, '
@@ -738,7 +804,7 @@ def _match_batch(
         else:
             sql = text(
                 'SELECT c.id, c.org_id, c.category_id, c.city, c.qualifications, c.brands, '
-                'c.trade_keywords, c.mapping_source, c.confirmed, c.accepts_rfqs, c.eligibility_status, '
+                f'c.trade_keywords, {auto_column}, c.mapping_source, c.confirmed, c.accepts_rfqs, c.eligibility_status, '
                 "ARRAY[]::text[] AS matched_links, 0 AS total_links "
                 f'FROM supplier_capabilities c WHERE c.org_id = ANY(:orgs){rel_clause}'
             )
@@ -749,7 +815,7 @@ def _match_batch(
             cap_ns = SimpleNamespace(
                 id=row.id, org_id=row.org_id, category_id=row.category_id, city=row.city,
                 qualifications=row.qualifications, brands=row.brands, trade_keywords=row.trade_keywords,
-                mapping_source=row.mapping_source, confirmed=row.confirmed, accepts_rfqs=row.accepts_rfqs,
+                auto_keywords=row.auto_keywords or '', mapping_source=row.mapping_source, confirmed=row.confirmed, accepts_rfqs=row.accepts_rfqs,
                 eligibility_status=row.eligibility_status,
             )
             caps_by_org.setdefault(row.org_id, []).append(cap_ns)
@@ -890,14 +956,35 @@ def _match_batch(
                 if bset:
                     material_brands_by_id[mid] = bset
 
+    catalog_brands = (
+        _catalog_brand_evidence(db, active_approved_orgs)
+        if catalog_ready and active_approved_orgs and any(b is not None for b in item_brands.values())
+        else {}
+    )
+
     def brand_confirmed(org_id: str, item, entry: dict, wanted: set[str]) -> bool:
         """Requested brands appear in this supplier's saved/imported product data."""
+        item_main, item_sub = entry['taxonomy']
+        evidence = catalog_brands.get(org_id)
+        if evidence:
+            wanted_keys = wanted | {_brand_key(w) for w in wanted}
+            for material_id, category_id, main_id, names in evidence['products']:
+                # Product-specific brand mapping: the same product, or the same RFQ category scope.
+                if (
+                    material_id == item.material_id or material_id in entry['materials']
+                    or (item_sub and category_id == item_sub)
+                    or (not item_sub and item_main and main_id == item_main)
+                ) and wanted_keys & names:
+                    return True
+            for category_ids, names in evidence['partners']:
+                # Supplier-level partners count only in the categories they are associated with.
+                if category_ids & {item_sub, item_main} and wanted_keys & names:
+                    return True
         saved = {b.strip().casefold() for c in entry['caps'] for b in (c.brands or []) if isinstance(b, str) and b.strip()}
         for c in entry['caps']:
             for mid in links(c):
                 if mid == item.material_id or mid in entry['materials']:
                     saved |= material_brands_by_id.get(mid, set())
-        item_main, item_sub = entry['taxonomy']
         saved.update(
             pb.brand.strip().casefold()
             for pb in pricebooks_by_org.get(org_id, [])
@@ -1074,6 +1161,12 @@ def _match_batch(
                 'reasons': ['Supplier organization is inactive or not marked as supplier.'],
             }
             continue
+        if getattr(org, 'profile_status', None) == 'draft':
+            ineligible[org_id] = {
+                'org': org, 'status': 'inactive',
+                'reasons': ['Supplier profile is still a draft and is not yet used for RFQ matching.'],
+            }
+            continue
         if org.verified_status in {'rejected', 'suspended'}:
             ineligible[org_id] = {
                 'org': org, 'status': org.verified_status,
@@ -1138,6 +1231,8 @@ def _match_batch(
                     extra_frags.append((pb.offered_description or '', None))
                 for cap in _scaps:
                     for kw in (cap.trade_keywords or '').split('|'):
+                        extra_frags.append((kw, None))
+                    for kw in (getattr(cap, 'auto_keywords', '') or '').split('|'):
                         extra_frags.append((kw, None))
                 if not extra_frags:
                     cached_scope_texts = base_trades

@@ -208,6 +208,11 @@ class AdminSupplierCreate(Model):
     vat_number: str|None=Field(default=None,max_length=80)
     city: str|None=Field(default=None,max_length=100)
     website: str|None=Field(default=None,max_length=300)
+    business_email: str|None=Field(default=None,max_length=200)
+    business_phone: str|None=Field(default=None,max_length=30)
+    designation: str|None=Field(default=None,max_length=100)
+    # Admin wizard: save as a draft (excluded from RFQ matching) and finish later.
+    draft: bool=False
 
 class OrgUpdate(BusinessProfile):
     model_config = ConfigDict(from_attributes=True,extra='forbid')

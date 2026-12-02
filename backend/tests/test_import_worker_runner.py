@@ -39,13 +39,14 @@ def test_one_queue_failure_does_not_starve_other_queues(monkeypatch):
 
     monkeypatch.setattr(worker, 'SessionLocal', PollSession)
     names = ['process_outbox_batch', 'process_pricing_jobs', 'process_rfq_import_jobs',
-             'process_queued_material_imports', 'process_queued_supplier_imports', 'process_supplier_jobs']
+             'process_queued_material_imports', 'process_queued_supplier_imports', 'process_supplier_jobs',
+             'process_supplier_product_imports']
     for i, name in enumerate(names):
         monkeypatch.setattr(worker, name, process(name, fail=i in (0, 4)))
     assert worker.process_once() is False
     assert [name for name in calls if not name.startswith('process_outbox_batch')] == names[1:]
     assert calls.count('process_outbox_batch') == 1
-    assert calls.count('process_outbox_batch:matching') == 6  # Import preemption.
+    assert calls.count('process_outbox_batch:matching') == 7  # Import preemption.
     assert len({id(db) for db in sessions}) == len(calls)
     assert all(db.closed and db.rollbacks>=1 for db in sessions)
 

@@ -492,6 +492,93 @@ class Capability(TimeID, Base):
     accepts_rfqs: Mapped[bool] = mapped_column(Boolean, default=True)
     eligibility_status: Mapped[str] = mapped_column(String(20), default='enabled', server_default='enabled')
     rejection_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Derived from the supplier's own products, brands and models in this category; never manual.
+    auto_keywords: Mapped[str] = mapped_column(Text, default='', server_default='')
+
+
+class Brand(TimeID, Base):
+    """Platform brand registry. ``normalized_name`` is the duplicate-detection identity."""
+    __tablename__ = 'brands'
+    __table_args__ = (UniqueConstraint('normalized_name', name='uq_brand_normalized_name'),)
+    name: Mapped[str] = mapped_column(String(150))
+    normalized_name: Mapped[str] = mapped_column(String(150), index=True)
+    active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text('true'))
+    created_by: Mapped[str | None] = mapped_column(ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, server_default=text('CURRENT_TIMESTAMP'))
+
+
+class BrandAlias(TimeID, Base):
+    """Admin-approved alternative spelling of a brand; unique across all brands."""
+    __tablename__ = 'brand_aliases'
+    __table_args__ = (UniqueConstraint('normalized_alias', name='uq_brand_alias_normalized'),)
+    brand_id: Mapped[str] = mapped_column(ForeignKey('brands.id', ondelete='CASCADE'), index=True)
+    alias: Mapped[str] = mapped_column(String(150))
+    normalized_alias: Mapped[str] = mapped_column(String(150))
+
+
+class SupplierBrandPartner(TimeID, Base):
+    """Supplier-level brand relationship. It never implies every supplier product is of this brand.
+
+    ``authorization_status`` stays ``unconfirmed`` until an administrator explicitly confirms
+    official distributor/agent status.
+    """
+    __tablename__ = 'supplier_brand_partners'
+    __table_args__ = (
+        UniqueConstraint('org_id', 'brand_id', name='uq_supplier_brand_partner'),
+        CheckConstraint("authorization_status IN ('unconfirmed','confirmed')", name='ck_brand_partner_authorization'),
+        Index('ix_supplier_brand_partners_brand_org', 'brand_id', 'org_id'),
+    )
+    org_id: Mapped[str] = mapped_column(ForeignKey('organizations.id', ondelete='CASCADE'), index=True)
+    brand_id: Mapped[str] = mapped_column(ForeignKey('brands.id', ondelete='CASCADE'))
+    relationship_type: Mapped[str] = mapped_column(String(30), default='brand_partner', server_default='brand_partner')
+    authorization_status: Mapped[str] = mapped_column(String(20), default='unconfirmed', server_default='unconfirmed')
+    authorization_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    authorization_confirmed_by: Mapped[str | None] = mapped_column(ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+    notes: Mapped[str] = mapped_column(Text, default='', server_default='')
+    source: Mapped[str] = mapped_column(String(20), default='admin', server_default='admin')
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, server_default=text('CURRENT_TIMESTAMP'))
+
+
+class SupplierBrandCategory(TimeID, Base):
+    """Categories in which a supplier offers a partner brand (brand evidence for those categories only)."""
+    __tablename__ = 'supplier_brand_categories'
+    __table_args__ = (UniqueConstraint('partner_id', 'category_id', name='uq_supplier_brand_category'),
+                      Index('ix_supplier_brand_categories_category', 'category_id', 'partner_id'))
+    partner_id: Mapped[str] = mapped_column(ForeignKey('supplier_brand_partners.id', ondelete='CASCADE'), index=True)
+    category_id: Mapped[str] = mapped_column(ForeignKey('categories.id', ondelete='CASCADE'))
+
+
+class SupplierProduct(TimeID, Base):
+    """One actual supplier offering of a Material Master product, optionally brand/model specific.
+
+    Identity is (org, material, brand, model) so the same product offered in several brands or
+    models stays distinct. ``brand_key`` is ``brand_id`` or ``''`` so the unique constraint also
+    covers unbranded rows. Supplier prices stay in ``price_book_items``.
+    """
+    __tablename__ = 'supplier_products'
+    __table_args__ = (
+        UniqueConstraint('org_id', 'material_id', 'brand_key', 'model_key', name='uq_supplier_product_offering'),
+        CheckConstraint("status IN ('active','inactive')", name='ck_supplier_product_status'),
+        Index('ix_supplier_products_org_category', 'org_id', 'category_id'),
+        Index('ix_supplier_products_org_status', 'org_id', 'status'),
+        Index('ix_supplier_products_material_org', 'material_id', 'org_id'),
+        Index('ix_supplier_products_brand', 'brand_id'),
+    )
+    org_id: Mapped[str] = mapped_column(ForeignKey('organizations.id', ondelete='CASCADE'))
+    material_id: Mapped[str] = mapped_column(ForeignKey('materials.id'))
+    category_id: Mapped[str] = mapped_column(ForeignKey('categories.id'))
+    brand_id: Mapped[str | None] = mapped_column(ForeignKey('brands.id', ondelete='SET NULL'), nullable=True)
+    brand_key: Mapped[str] = mapped_column(String(36), default='', server_default='')
+    model: Mapped[str] = mapped_column(String(150), default='', server_default='')
+    model_key: Mapped[str] = mapped_column(String(150), default='', server_default='')
+    unit: Mapped[str] = mapped_column(String(30), default='', server_default='')
+    specification: Mapped[str] = mapped_column(Text, default='', server_default='')
+    keywords: Mapped[str] = mapped_column(Text, default='', server_default='')
+    status: Mapped[str] = mapped_column(String(20), default='active', server_default='active')
+    source: Mapped[str] = mapped_column(String(20), default='material_master', server_default='material_master')
+    import_batch_id: Mapped[str | None] = mapped_column(ForeignKey('import_batches.id', ondelete='SET NULL'), nullable=True)
+    created_by: Mapped[str | None] = mapped_column(ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, server_default=text('CURRENT_TIMESTAMP'))
 
 class PriceBookItem(TimeID, Base):
     __tablename__='price_book_items'

@@ -114,7 +114,9 @@ def _supplier_org(db, org_id):
     if not org or not org.is_supplier: raise HTTPException(404,'Supplier not found')
     return org
 
-def _refresh_supplier_profile_status(org,db):
+def _refresh_supplier_profile_status(org,db,finish_draft=False):
+    # A draft created by the admin wizard stays a draft until the wizard is finished.
+    if org.profile_status=='draft' and not finish_draft: return
     contacts=db.scalars(select(Contact).where(Contact.org_id==org.id,Contact.merged_into_contact_id.is_(None),Contact.deleted_at.is_(None))).all()
     has_contact=bool(org.contact_name or any(c.name for c in contacts))
     has_email=False
@@ -153,13 +155,14 @@ def _contact_data(contact,db):
 
 @router.get('/admin/suppliers')
 def admin_supplier_list(q:str='', status_filter:str='all', limit:int=Query(26,ge=1,le=100), offset:int=Query(0,ge=0), admin:User=Depends(admin_user), db:Session=Depends(get_db)):
-    if status_filter not in {'all','verified','unverified','incomplete','imported','pending_verification'}: raise HTTPException(422,'Invalid supplier filter')
+    if status_filter not in {'all','verified','unverified','incomplete','imported','pending_verification','draft'}: raise HTTPException(422,'Invalid supplier filter')
     missing=missing_profile_columns(db)
     stmt=select(Organization).where(Organization.is_supplier.is_(True))
     stmt=stmt.where(Organization.is_active.is_(True))
     if status_filter=='verified': stmt=stmt.where(Organization.verified_status=='verified')
     elif status_filter=='unverified': stmt=stmt.where(Organization.verified_status=='unverified')
-    elif status_filter=='incomplete': stmt=stmt.where(literal(True) if 'profile_status' in missing else Organization.profile_status.in_(['incomplete','pending_onboarding']))
+    elif status_filter=='incomplete': stmt=stmt.where(literal(True) if 'profile_status' in missing else Organization.profile_status.in_(['incomplete','pending_onboarding','draft']))
+    elif status_filter=='draft': stmt=stmt.where(literal(False) if 'profile_status' in missing else Organization.profile_status=='draft')
     elif status_filter=='imported': stmt=stmt.where(Organization.source=='imported')
     elif status_filter=='pending_verification': stmt=stmt.where(Organization.verified_status=='pending')
     if q.strip():
@@ -202,7 +205,8 @@ def admin_supplier_details(org_id:str, admin:User=Depends(admin_user), db:Sessio
             materials=[material_map[m] for m in (assigned_material_ids or []) if m in material_map]
             contact_capabilities[link.contact_id].append({'capability_id':cap.id,'category_id':category.id,
                 'category':f'{parent.name_en} / {category.name_en}' if parent else category.name_en,
-                'materials':[m.name_en for m in materials],'is_primary':link.is_primary})
+                'materials':[m.name_en for m in materials], 'material_ids':link.material_ids,
+                'is_primary':link.is_primary})
     verifications=db.scalars(select(Verification).where(Verification.org_id==org_id).order_by(Verification.created_at.desc())).all()
     latest=verifications[0] if verifications else None
     cap_items=[]
@@ -270,6 +274,15 @@ def _save_admin_contact(org_id,payload,admin,db,contact=None):
     values=payload.model_dump(exclude_unset=True)
     is_new=contact is None
     if contact is None:
+        name=(values.get('name') or '').strip().casefold()
+        emails=[part.strip().casefold() for part in re.split(r'[,;/]',values.get('email') or '') if part.strip()]
+        email=next((part for part in emails if re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',part)),None)
+        if name and email and db.scalar(select(Contact.id).where(
+            Contact.org_id==org_id, Contact.deleted_at.is_(None),
+            Contact.merged_into_contact_id.is_(None),
+            func.lower(func.trim(Contact.name))==name,
+            func.lower(func.trim(Contact.email))==email)):
+            raise HTTPException(409, 'This contact already exists for the supplier')
         contact=Contact(org_id=org_id,permission_to_notify=False);db.add(contact);db.flush()
     if 'name' in values: contact.name=(values['name'] or '').strip() or None
     if 'role' in values: contact.role=(values['role'] or '').strip() or None
@@ -651,6 +664,8 @@ def admin_reject_supplier(org_id:str,payload:SupplierReviewAction,admin:User=Dep
 # Publication preferences reuse the organization authorization boundary.
 router.include_router(public_profile_router)
 router.include_router(supplier_admin_router)
+from app.modules.supplier_catalog.router import router as supplier_catalog_router  # noqa: E402
+router.include_router(supplier_catalog_router)
 
 def business_records(db,organizations):
     """Keep pre-existing administrator/import contacts visible in the profile."""
@@ -723,8 +738,19 @@ def create_supplier(payload:AdminSupplierCreate,admin:User=Depends(admin_user),d
         raise HTTPException(409,'A supplier with this company name already exists')
     org=Organization(name=payload.name.strip(),name_normalized=normalized,country=payload.country,address=payload.address,
                      description=payload.description,cr_number=payload.cr_number,vat_number=payload.vat_number,city=payload.city,website=payload.website,
-                     is_buyer=False,is_supplier=True,source='admin_created',verified_status='verified',profile_status='incomplete')
-    db.add(org);db.flush()
+                     is_buyer=False,is_supplier=True,source='admin_created',verified_status='verified',profile_status='draft' if payload.draft else 'incomplete')
+    for key in ('business_email','business_phone','contact_name','designation'):
+        value=getattr(payload,key,None)
+        if isinstance(value,str) and value.strip(): setattr(org,key,value.strip())
+    if org.business_email:
+        try: norm_email(org.business_email)
+        except ValueError as exc: raise HTTPException(422,'Enter a valid business email') from exc
+    db.add(org)
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, 'A supplier with these company details already exists') from exc
     contact_inputs=list(payload.contacts)
     if not contact_inputs and (payload.contact_name or payload.email or payload.phone):
         contact_inputs=[{'name':payload.contact_name,'email':payload.email,'phone':payload.phone}]
@@ -764,8 +790,26 @@ def create_supplier(payload:AdminSupplierCreate,admin:User=Depends(admin_user),d
     audit(db,admin,'supplier.created_by_admin',org.id,org.id)
     audit(db,admin,'supplier.automatically_verified',org.id,verification.id,source='admin_created')
     audit(db,admin,'supplier.contacts_and_categories_created',org.id,org.id,contacts=len(contact_inputs))
-    db.commit();db.refresh(org)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, 'A supplier with these company details already exists') from exc
+    db.refresh(org)
     return record(org)
+
+@router.post('/admin/suppliers/{org_id}/finish-draft')
+def finish_supplier_draft(org_id:str,admin:User=Depends(admin_user),db:Session=Depends(get_db)):
+    """Finish the admin creation wizard: the supplier becomes eligible for future RFQ matching.
+
+    Does not rematch existing RFQs; the supplier is evaluated by the next RFQ matching run.
+    """
+    org=_supplier_org(db,org_id)
+    was_draft=org.profile_status=='draft'
+    _refresh_supplier_profile_status(org,db,finish_draft=True)
+    audit(db,admin,'supplier.draft_finished',org_id,org_id,was_draft=was_draft,profile_status=org.profile_status)
+    db.commit()
+    return {'saved':True,'profile_status':org.profile_status,'was_draft':was_draft}
 
 @router.get('/claims/mine',response_model=list[ClaimDetailsOut])
 def my_claims(user:User=Depends(current_user),db:Session=Depends(get_db)):

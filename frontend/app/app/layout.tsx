@@ -1,6 +1,7 @@
 import '../globals.css';
 import '../workspace.css';
 import '../admin-modals.css';
+import '../supplier-catalog.css';
 import WorkspaceLayout from '@/features/workspace-layout';
 import {AdminDialogProvider} from '@/features/shared/admin-confirm';
 import {LocaleProvider} from '@/lib/locale';

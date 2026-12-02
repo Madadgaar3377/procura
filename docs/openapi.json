@@ -3346,6 +3346,1518 @@
         }
       }
     },
+    "/api/v1/organizations/admin/supplier-catalog/product-import-template": {
+      "get": {
+        "tags": [
+          "Organizations & Verification"
+        ],
+        "summary": "Download Product Template",
+        "operationId": "download_product_template_api_v1_organizations_admin_supplier_catalog_product_import_template_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/organizations/admin/supplier-catalog/brand-import-template": {
+      "get": {
+        "tags": [
+          "Organizations & Verification"
+        ],
+        "summary": "Download Brand Template",
+        "operationId": "download_brand_template_api_v1_organizations_admin_supplier_catalog_brand_import_template_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/organizations/admin/suppliers/{org_id}/product-imports": {
+      "post": {
+        "tags": [
+          "Organizations & Verification"
+        ],
+        "summary": "Upload Products",
+        "operationId": "upload_products_api_v1_organizations_admin_suppliers__org_id__product_imports_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Org Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_products_api_v1_organizations_admin_suppliers__org_id__product_imports_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "Organizations & Verification"
+        ],
+        "summary": "Recent Product Imports",
+        "operationId": "recent_product_imports_api_v1_organizations_admin_suppliers__org_id__product_imports_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Org Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/admin/suppliers/{org_id}/product-imports/{batch_id}": {
+      "get": {
+        "tags": [
+          "Organizations & Verification"
+        ],
+        "summary": "Product Import Status",
+        "operationId": "product_import_status_api_v1_organizations_admin_suppliers__org_id__product_imports__batch_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Org Id"
+            }
+          },
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Batch Id"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 30,
+              "default": "all",
+              "title": "Status"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 10,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/admin/suppliers/{org_id}/product-imports/{batch_id}/mapping": {
+      "put": {
+        "tags": [
+          "Organizations & Verification"
+        ],
+        "summary": "Set Product Import Mapping",
+        "operationId": "set_product_import_mapping_api_v1_organizations_admin_suppliers__org_id__product_imports__batch_id__mapping_put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Org Id"
+            }
+          },
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Batch Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MappingInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/admin/suppliers/{org_id}/product-imports/{batch_id}/rows/{row_id}/decision": {
+      "post": {
+        "tags": [
+          "Organizations & Verification"
+        ],
+        "summary": "Decide Product Import Row",
+        "operationId": "decide_product_import_row_api_v1_organizations_admin_suppliers__org_id__product_imports__batch_id__rows__row_id__decision_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Org Id"
+            }
+          },
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Batch Id"
+            }
+          },
+          {
+            "name": "row_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Row Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RowDecision"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/admin/suppliers/{org_id}/product-imports/{batch_id}/confirm": {
+      "post": {
+        "tags": [
+          "Organizations & Verification"
+        ],
+        "summary": "Confirm Product Import",
+        "operationId": "confirm_product_import_api_v1_organizations_admin_suppliers__org_id__product_imports__batch_id__confirm_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Org Id"
+            }
+          },
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Batch Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/admin/suppliers/{org_id}/brand-partners/import": {
+      "post": {
+        "tags": [
+          "Organizations & Verification"
+        ],
+        "summary": "Import Brand Partners",
+        "operationId": "import_brand_partners_api_v1_organizations_admin_suppliers__org_id__brand_partners_import_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Org Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_import_brand_partners_api_v1_organizations_admin_suppliers__org_id__brand_partners_import_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/admin/supplier-catalog/category-tree": {
+      "get": {
+        "tags": [
+          "Organizations & Verification"
+        ],
+        "summary": "Supplier Category Tree",
+        "description": "Discipline \u2192 Main Category \u2192 Subcategory from Material Master with product counts.",
+        "operationId": "supplier_category_tree_api_v1_organizations_admin_supplier_catalog_category_tree_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/organizations/admin/suppliers/{org_id}/capability-selection": {
+      "get": {
+        "tags": [
+          "Organizations & Verification"
+        ],
+        "summary": "Get Capability Selection",
+        "operationId": "get_capability_selection_api_v1_organizations_admin_suppliers__org_id__capability_selection_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Org Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Organizations & Verification"
+        ],
+        "summary": "Put Capability Selection",
+        "description": "Save many disciplines/main categories/subcategories at once. Re-saving is a no-op.\n\nDeselected categories are removed only with ``remove_unselected`` and only when they hold no\nsupplier products; categories with products are kept and reported.",
+        "operationId": "put_capability_selection_api_v1_organizations_admin_suppliers__org_id__capability_selection_put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Org Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CapabilitySelectionInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/admin/suppliers/{org_id}/catalog/keywords": {
+      "get": {
+        "tags": [
+          "Organizations & Verification"
+        ],
+        "summary": "Get Derived Keywords",
+        "operationId": "get_derived_keywords_api_v1_organizations_admin_suppliers__org_id__catalog_keywords_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Org Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/admin/suppliers/{org_id}/catalog/products": {
+      "get": {
+        "tags": [
+          "Organizations & Verification"
+        ],
+        "summary": "List Supplier Products",
+        "operationId": "list_supplier_products_api_v1_organizations_admin_suppliers__org_id__catalog_products_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Org Id"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "default": "",
+              "title": "Q"
+            }
+          },
+          {
+            "name": "discipline",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 60,
+              "default": "",
+              "title": "Discipline"
+            }
+          },
+          {
+            "name": "main_category_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 36,
+              "default": "",
+              "title": "Main Category Id"
+            }
+          },
+          {
+            "name": "category_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 36,
+              "default": "",
+              "title": "Category Id"
+            }
+          },
+          {
+            "name": "brand_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 36,
+              "default": "",
+              "title": "Brand Id"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(|active|inactive|material_archived)$",
+              "default": "",
+              "title": "Status"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(|product|capability_link)$",
+              "default": "",
+              "title": "Kind"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 10,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/admin/suppliers/{org_id}/catalog/products/link": {
+      "post": {
+        "tags": [
+          "Organizations & Verification"
+        ],
+        "summary": "Link Existing Products",
+        "description": "Link selected Material Master products to the supplier without creating master records.",
+        "operationId": "link_existing_products_api_v1_organizations_admin_suppliers__org_id__catalog_products_link_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Org Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkProductsInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/admin/suppliers/{org_id}/catalog/products/preview": {
+      "post": {
+        "tags": [
+          "Organizations & Verification"
+        ],
+        "summary": "Preview Product Rows",
+        "description": "Classify manually entered rows (existing / new / already assigned / possible duplicate / invalid).",
+        "operationId": "preview_product_rows_api_v1_organizations_admin_suppliers__org_id__catalog_products_preview_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Org Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProductRowsInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/admin/suppliers/{org_id}/catalog/products/bulk": {
+      "post": {
+        "tags": [
+          "Organizations & Verification"
+        ],
+        "summary": "Save Product Rows",
+        "description": "Save manual (bulk) rows. Rows needing review are skipped unless a decision is supplied.",
+        "operationId": "save_product_rows_api_v1_organizations_admin_suppliers__org_id__catalog_products_bulk_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Org Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProductRowsInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/admin/suppliers/{org_id}/catalog/products/{product_id}": {
+      "patch": {
+        "tags": [
+          "Organizations & Verification"
+        ],
+        "summary": "Update Supplier Product",
+        "description": "Edit one offering. A ``link:<material_id>`` id adopts a legacy capability link as a product.",
+        "operationId": "update_supplier_product_api_v1_organizations_admin_suppliers__org_id__catalog_products__product_id__patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Org Id"
+            }
+          },
+          {
+            "name": "product_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Product Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProductPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/admin/suppliers/{org_id}/catalog/products/remove": {
+      "post": {
+        "tags": [
+          "Organizations & Verification"
+        ],
+        "summary": "Remove Supplier Products",
+        "description": "Remove offerings from the supplier. Material Master, prices and other suppliers are untouched.",
+        "operationId": "remove_supplier_products_api_v1_organizations_admin_suppliers__org_id__catalog_products_remove_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Org Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProductIdsInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/admin/suppliers/{org_id}/catalog/products/bulk-update": {
+      "post": {
+        "tags": [
+          "Organizations & Verification"
+        ],
+        "summary": "Bulk Update Products",
+        "description": "Bulk status change or brand assignment. Conflicting brand/model combinations are skipped.",
+        "operationId": "bulk_update_products_api_v1_organizations_admin_suppliers__org_id__catalog_products_bulk_update_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Org Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkProductUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/admin/brands": {
+      "get": {
+        "tags": [
+          "Organizations & Verification"
+        ],
+        "summary": "Search Brands",
+        "operationId": "search_brands_api_v1_organizations_admin_brands_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100,
+              "default": "",
+              "title": "Q"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Organizations & Verification"
+        ],
+        "summary": "Create Brand",
+        "description": "Create a brand unless the name or an approved alias already identifies one.\n\nNear-identical spellings are returned for confirmation (``allow_similar``) instead of\nbeing merged automatically.",
+        "operationId": "create_brand_api_v1_organizations_admin_brands_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BrandInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/admin/brands/{brand_id}/aliases": {
+      "post": {
+        "tags": [
+          "Organizations & Verification"
+        ],
+        "summary": "Add Alias",
+        "operationId": "add_alias_api_v1_organizations_admin_brands__brand_id__aliases_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "brand_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Brand Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AliasInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/admin/suppliers/{org_id}/brand-partners": {
+      "get": {
+        "tags": [
+          "Organizations & Verification"
+        ],
+        "summary": "List Brand Partners",
+        "operationId": "list_brand_partners_api_v1_organizations_admin_suppliers__org_id__brand_partners_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Org Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Organizations & Verification"
+        ],
+        "summary": "Add Brand Partners",
+        "description": "Assign several existing and/or new brands to the supplier in one operation.",
+        "operationId": "add_brand_partners_api_v1_organizations_admin_suppliers__org_id__brand_partners_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Org Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PartnerInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/admin/suppliers/{org_id}/brand-partners/{partner_id}": {
+      "patch": {
+        "tags": [
+          "Organizations & Verification"
+        ],
+        "summary": "Update Brand Partner",
+        "operationId": "update_brand_partner_api_v1_organizations_admin_suppliers__org_id__brand_partners__partner_id__patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Org Id"
+            }
+          },
+          {
+            "name": "partner_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Partner Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PartnerPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Organizations & Verification"
+        ],
+        "summary": "Remove Brand Partner",
+        "description": "Remove the supplier-level relationship only; product brand mappings are kept.",
+        "operationId": "remove_brand_partner_api_v1_organizations_admin_suppliers__org_id__brand_partners__partner_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Org Id"
+            }
+          },
+          {
+            "name": "partner_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Partner Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/organizations": {
       "post": {
         "tags": [
@@ -3482,6 +4994,52 @@
                   },
                   "title": "Response Mine Api V1 Organizations Get"
                 }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/admin/suppliers/{org_id}/finish-draft": {
+      "post": {
+        "tags": [
+          "Organizations & Verification"
+        ],
+        "summary": "Finish Supplier Draft",
+        "description": "Finish the admin creation wizard: the supplier becomes eligible for future RFQ matching.\n\nDoes not rematch existing RFQs; the supplier is evaluated by the next RFQ matching run.",
+        "operationId": "finish_supplier_draft_api_v1_organizations_admin_suppliers__org_id__finish_draft_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Org Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
               }
             }
           },
@@ -21689,6 +23247,47 @@
               }
             ],
             "title": "Website"
+          },
+          "business_email": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Business Email"
+          },
+          "business_phone": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 30
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Business Phone"
+          },
+          "designation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Designation"
+          },
+          "draft": {
+            "type": "boolean",
+            "title": "Draft",
+            "default": false
           }
         },
         "type": "object",
@@ -21869,6 +23468,21 @@
         "type": "object",
         "title": "AdminUserUpdate"
       },
+      "AliasInput": {
+        "properties": {
+          "alias": {
+            "type": "string",
+            "maxLength": 150,
+            "minLength": 1,
+            "title": "Alias"
+          }
+        },
+        "type": "object",
+        "required": [
+          "alias"
+        ],
+        "title": "AliasInput"
+      },
       "Assign": {
         "properties": {
           "org_id": {
@@ -22032,6 +23646,20 @@
           "file"
         ],
         "title": "Body_enqueue_api_v1_imports_bulk_suppliers_jobs_post"
+      },
+      "Body_import_brand_partners_api_v1_organizations_admin_suppliers__org_id__brand_partners_import_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_import_brand_partners_api_v1_organizations_admin_suppliers__org_id__brand_partners_import_post"
       },
       "Body_preview_api_v1_imports_bulk_suppliers_jobs_preview_post": {
         "properties": {
@@ -22411,6 +24039,20 @@
         ],
         "title": "Body_upload_my_avatar_api_v1_auth_me_avatar_post"
       },
+      "Body_upload_products_api_v1_organizations_admin_suppliers__org_id__product_imports_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_upload_products_api_v1_organizations_admin_suppliers__org_id__product_imports_post"
+      },
       "Body_upload_quote_attachment_api_v1_quotations__quotation_id__attachments_post": {
         "properties": {
           "file": {
@@ -22452,6 +24094,34 @@
           "file"
         ],
         "title": "Body_upload_user_avatar_api_v1_auth_users__user_id__avatar_post"
+      },
+      "BrandInput": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 150,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "aliases": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 20,
+            "title": "Aliases"
+          },
+          "allow_similar": {
+            "type": "boolean",
+            "title": "Allow Similar",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "BrandInput"
       },
       "BrowserSessionOut": {
         "properties": {
@@ -23038,6 +24708,51 @@
         ],
         "title": "BulkMaterialMatchRequest"
       },
+      "BulkProductUpdate": {
+        "properties": {
+          "ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Ids"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "active",
+                  "inactive"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "brand_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 150
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brand Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ids"
+        ],
+        "title": "BulkProductUpdate"
+      },
       "BuyerInvitation": {
         "properties": {
           "rfq_id": {
@@ -23511,6 +25226,10 @@
             ],
             "title": "Rejection Reason"
           },
+          "auto_keywords": {
+            "type": "string",
+            "title": "Auto Keywords"
+          },
           "id": {
             "type": "string",
             "title": "Id"
@@ -23535,6 +25254,7 @@
           "accepts_rfqs",
           "eligibility_status",
           "rejection_reason",
+          "auto_keywords",
           "id",
           "created_at"
         ],
@@ -23626,6 +25346,10 @@
             ],
             "title": "Rejection Reason"
           },
+          "auto_keywords": {
+            "type": "string",
+            "title": "Auto Keywords"
+          },
           "id": {
             "type": "string",
             "title": "Id"
@@ -23691,6 +25415,7 @@
           "accepts_rfqs",
           "eligibility_status",
           "rejection_reason",
+          "auto_keywords",
           "id",
           "created_at",
           "organization_name",
@@ -23736,6 +25461,28 @@
           "city"
         ],
         "title": "CapabilitySelection"
+      },
+      "CapabilitySelectionInput": {
+        "properties": {
+          "category_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 3000,
+            "title": "Category Ids"
+          },
+          "remove_unselected": {
+            "type": "boolean",
+            "title": "Remove Unselected",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "category_ids"
+        ],
+        "title": "CapabilitySelectionInput"
       },
       "CategoryEdit": {
         "properties": {
@@ -28331,6 +30078,54 @@
         ],
         "title": "InvoiceReview"
       },
+      "LinkProductsInput": {
+        "properties": {
+          "material_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Material Ids"
+          },
+          "brand_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 36
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brand Id"
+          },
+          "brand_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 150
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brand Name"
+          },
+          "model": {
+            "type": "string",
+            "maxLength": 150,
+            "title": "Model",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "material_ids"
+        ],
+        "title": "LinkProductsInput"
+      },
       "LocationInput": {
         "properties": {
           "kind": {
@@ -28445,6 +30240,23 @@
           "password"
         ],
         "title": "Login"
+      },
+      "MappingInput": {
+        "properties": {
+          "mapping": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "maxProperties": 9,
+            "title": "Mapping"
+          }
+        },
+        "type": "object",
+        "required": [
+          "mapping"
+        ],
+        "title": "MappingInput"
       },
       "MatchFilterOptions": {
         "properties": {
@@ -31729,6 +33541,142 @@
         "type": "object",
         "title": "POUpdate"
       },
+      "PartnerInput": {
+        "properties": {
+          "brand_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Brand Ids"
+          },
+          "brand_names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Brand Names"
+          },
+          "relationship_type": {
+            "type": "string",
+            "enum": [
+              "brand_partner",
+              "distributor",
+              "authorized_distributor",
+              "authorized_agent",
+              "manufacturer",
+              "dealer",
+              "reseller"
+            ],
+            "title": "Relationship Type",
+            "default": "brand_partner"
+          },
+          "category_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "maxItems": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category Ids"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "confirm_authorization": {
+            "type": "boolean",
+            "title": "Confirm Authorization",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "PartnerInput"
+      },
+      "PartnerPatch": {
+        "properties": {
+          "relationship_type": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "brand_partner",
+                  "distributor",
+                  "authorized_distributor",
+                  "authorized_agent",
+                  "manufacturer",
+                  "dealer",
+                  "reseller"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Relationship Type"
+          },
+          "category_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "maxItems": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category Ids"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "authorization_status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "unconfirmed",
+                  "confirmed"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Authorization Status"
+          }
+        },
+        "type": "object",
+        "title": "PartnerPatch"
+      },
       "Party": {
         "properties": {
           "name": {
@@ -33188,6 +35136,248 @@
           "require_capability_approval"
         ],
         "title": "PricePolicyOut"
+      },
+      "ProductIdsInput": {
+        "properties": {
+          "ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Ids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ids"
+        ],
+        "title": "ProductIdsInput"
+      },
+      "ProductPatch": {
+        "properties": {
+          "brand_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 36
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brand Id"
+          },
+          "brand_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 150
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brand Name"
+          },
+          "clear_brand": {
+            "type": "boolean",
+            "title": "Clear Brand",
+            "default": false
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 150
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 30
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "specification": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 4000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Specification"
+          },
+          "keywords": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keywords"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "active",
+                  "inactive"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "title": "ProductPatch"
+      },
+      "ProductRowInput": {
+        "properties": {
+          "description": {
+            "type": "string",
+            "maxLength": 250,
+            "title": "Description",
+            "default": ""
+          },
+          "discipline": {
+            "type": "string",
+            "maxLength": 60,
+            "title": "Discipline",
+            "default": ""
+          },
+          "main_category": {
+            "type": "string",
+            "maxLength": 180,
+            "title": "Main Category",
+            "default": ""
+          },
+          "subcategory": {
+            "type": "string",
+            "maxLength": 180,
+            "title": "Subcategory",
+            "default": ""
+          },
+          "main_category_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 36
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Main Category Id"
+          },
+          "subcategory_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 36
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subcategory Id"
+          },
+          "material_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 36
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Material Id"
+          },
+          "brand": {
+            "type": "string",
+            "maxLength": 150,
+            "title": "Brand",
+            "default": ""
+          },
+          "model": {
+            "type": "string",
+            "maxLength": 150,
+            "title": "Model",
+            "default": ""
+          },
+          "unit": {
+            "type": "string",
+            "maxLength": 30,
+            "title": "Unit",
+            "default": ""
+          },
+          "specification": {
+            "type": "string",
+            "maxLength": 4000,
+            "title": "Specification",
+            "default": ""
+          },
+          "keywords": {
+            "type": "string",
+            "maxLength": 1000,
+            "title": "Keywords",
+            "default": ""
+          },
+          "decision": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(auto|create_new|skip|use_existing:[0-9a-fA-F-]{1,36})$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision"
+          }
+        },
+        "type": "object",
+        "title": "ProductRowInput"
+      },
+      "ProductRowsInput": {
+        "properties": {
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/ProductRowInput"
+            },
+            "type": "array",
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Rows"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rows"
+        ],
+        "title": "ProductRowsInput"
       },
       "ProfileDetailsInput": {
         "properties": {
@@ -36742,6 +38932,56 @@
           "matching_summary"
         ],
         "title": "RevisionOut"
+      },
+      "RowDecision": {
+        "properties": {
+          "decision": {
+            "type": "string",
+            "pattern": "^(auto|use_existing|create_new|skip)$",
+            "title": "Decision"
+          },
+          "material_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 36
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Material Id"
+          },
+          "main_category_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 36
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Main Category Id"
+          },
+          "subcategory_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 36
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subcategory Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "decision"
+        ],
+        "title": "RowDecision"
       },
       "SessionIn": {
         "properties": {

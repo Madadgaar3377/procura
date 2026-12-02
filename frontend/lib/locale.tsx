@@ -4,6 +4,7 @@ import { useCallback, useContext, useLayoutEffect, useMemo, useState } from "rea
 import { applyLocale, LocaleContext, type LocaleValue } from './locale-core';
 import { workflowArabic } from './workflow-translations';
 import { profileArabic } from './profile-translations';
+import { supplierCatalogArabic } from './supplier-catalog-translations';
 
 const LOCALE_KEY = "procura.locale";
 
@@ -384,7 +385,7 @@ export function LocaleProvider({ children, initialArabic=false }: { children: Re
   const value = useMemo<LocaleValue>(() => ({
     arabic: activeArabic,
     setArabic,
-    t: (text) => {if(!activeArabic)return text;const lowered=text.toLocaleLowerCase();const titled=text.charAt(0).toUpperCase()+text.slice(1);return profileArabic[text]??workflowArabic[text]??arabic[text]??profileArabic[lowered]??workflowArabic[lowered]??arabic[lowered]??profileArabic[titled]??workflowArabic[titled]??arabic[titled]??text;},
+    t: (text) => {if(!activeArabic)return text;const lowered=text.toLocaleLowerCase();const titled=text.charAt(0).toUpperCase()+text.slice(1);return profileArabic[text]??workflowArabic[text]??arabic[text]??supplierCatalogArabic[text]??supplierCatalogArabic[titled]??profileArabic[lowered]??workflowArabic[lowered]??arabic[lowered]??profileArabic[titled]??workflowArabic[titled]??arabic[titled]??text;},
   }), [activeArabic,setArabic]);
   return <LocaleContext.Provider value={value}>{children}</LocaleContext.Provider>;
 }

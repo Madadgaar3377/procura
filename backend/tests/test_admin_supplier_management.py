@@ -41,6 +41,38 @@ def set_actor(app,sessions,user_id):
         app.dependency_overrides[current_user]=lambda:actor
 
 
+def test_admin_draft_accepts_empty_contacts_and_assignments_and_rejects_duplicate_company():
+    client,sessions,engine,ids,app=setup_client()
+    try:
+        set_actor(app,sessions,ids['admin'])
+        payload={'name':'Goldenwel KSA','country':'Saudi Arabia','city':'Riyadh',
+                 'business_email':'office@goldenwel.example','contacts':[],'draft':True}
+        created=client.post('/organizations/admin/suppliers',json=payload)
+        assert created.status_code==201, created.text
+        supplier_id=created.json()['id']
+        assert client.get(f'/organizations/admin/suppliers/{supplier_id}').json()['contacts']==[]
+        contact=client.post(f'/organizations/admin/suppliers/{supplier_id}/contacts',
+                            json={'name':'Goldenwel Contact','email':'contact@goldenwel.example'})
+        assert contact.status_code==201, contact.text
+        assert client.post(f'/organizations/admin/suppliers/{supplier_id}/contacts',
+                           json={'name':'Goldenwel Contact','email':'contact@goldenwel.example'}).status_code==409
+        assert client.post(f'/organizations/admin/suppliers/{supplier_id}/contacts',
+                           json={'name':'Another Person','email':'contact@goldenwel.example'}).status_code==201
+        assignment=client.put(f'/organizations/admin/suppliers/{supplier_id}/contacts/{contact.json()["id"]}/assignments',
+                              json={'assignments':[]})
+        assert assignment.status_code==200, assignment.text
+        assert client.post('/organizations/admin/suppliers',json=payload).status_code==409
+        same_cr=client.post('/organizations/admin/suppliers',json={**payload,'name':'Goldenwel KSA Trading','cr_number':'1010123456'})
+        assert same_cr.status_code==201, same_cr.text
+        duplicate_cr=client.post('/organizations/admin/suppliers',json={**payload,'name':'Goldenwel KSA Branch','cr_number':'1010123456'})
+        assert duplicate_cr.status_code==409, duplicate_cr.text
+        with sessions() as db:
+            assert len(db.scalars(select(Organization).where(Organization.name_normalized=='goldenwel ksa')).all())==1
+            assert db.scalar(select(Organization).where(Organization.name_normalized=='goldenwel ksa branch')) is None
+    finally:
+        client.close();engine.dispose()
+
+
 def test_admin_public_business_contacts_require_admin_and_explicit_selection():
     client,sessions,engine,ids,app=setup_client()
     try:

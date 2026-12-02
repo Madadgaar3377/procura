@@ -178,9 +178,83 @@
   "organizations/admin/suppliers/{org_id}/contacts/{contact_id}/assignments": [
     "PUT"
   ],
+  "organizations/admin/supplier-catalog/product-import-template": [
+    "GET"
+  ],
+  "organizations/admin/supplier-catalog/brand-import-template": [
+    "GET"
+  ],
+  "organizations/admin/suppliers/{org_id}/product-imports": [
+    "POST",
+    "GET"
+  ],
+  "organizations/admin/suppliers/{org_id}/product-imports/{batch_id}": [
+    "GET"
+  ],
+  "organizations/admin/suppliers/{org_id}/product-imports/{batch_id}/mapping": [
+    "PUT"
+  ],
+  "organizations/admin/suppliers/{org_id}/product-imports/{batch_id}/rows/{row_id}/decision": [
+    "POST"
+  ],
+  "organizations/admin/suppliers/{org_id}/product-imports/{batch_id}/confirm": [
+    "POST"
+  ],
+  "organizations/admin/suppliers/{org_id}/brand-partners/import": [
+    "POST"
+  ],
+  "organizations/admin/supplier-catalog/category-tree": [
+    "GET"
+  ],
+  "organizations/admin/suppliers/{org_id}/capability-selection": [
+    "GET",
+    "PUT"
+  ],
+  "organizations/admin/suppliers/{org_id}/catalog/keywords": [
+    "GET"
+  ],
+  "organizations/admin/suppliers/{org_id}/catalog/products": [
+    "GET"
+  ],
+  "organizations/admin/suppliers/{org_id}/catalog/products/link": [
+    "POST"
+  ],
+  "organizations/admin/suppliers/{org_id}/catalog/products/preview": [
+    "POST"
+  ],
+  "organizations/admin/suppliers/{org_id}/catalog/products/bulk": [
+    "POST"
+  ],
+  "organizations/admin/suppliers/{org_id}/catalog/products/{product_id}": [
+    "PATCH"
+  ],
+  "organizations/admin/suppliers/{org_id}/catalog/products/remove": [
+    "POST"
+  ],
+  "organizations/admin/suppliers/{org_id}/catalog/products/bulk-update": [
+    "POST"
+  ],
+  "organizations/admin/brands": [
+    "GET",
+    "POST"
+  ],
+  "organizations/admin/brands/{brand_id}/aliases": [
+    "POST"
+  ],
+  "organizations/admin/suppliers/{org_id}/brand-partners": [
+    "GET",
+    "POST"
+  ],
+  "organizations/admin/suppliers/{org_id}/brand-partners/{partner_id}": [
+    "PATCH",
+    "DELETE"
+  ],
   "organizations": [
     "POST",
     "GET"
+  ],
+  "organizations/admin/suppliers/{org_id}/finish-draft": [
+    "POST"
   ],
   "organizations/claims/mine": [
     "GET"

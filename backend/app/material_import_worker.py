@@ -24,6 +24,7 @@ from app.modules.imports.router import process_queued_supplier_imports
 from app.modules.imports.supplier_jobs import process_supplier_jobs
 from app.modules.pricebooks.worker import process_pricing_jobs
 from app.modules.rfqs.imports import process_rfq_import_jobs
+from app.modules.supplier_catalog.imports import process_supplier_product_imports
 from app.notification_worker import process_batch as process_outbox_batch
 
 
@@ -126,6 +127,7 @@ def process_once(*, outbox_only: bool = False, lane: str = 'all', concurrency: i
         process_queued_material_imports,
         process_queued_supplier_imports,
         process_supplier_jobs,
+        process_supplier_product_imports,
     )
 
     if lane == 'imports':

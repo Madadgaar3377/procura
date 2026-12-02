@@ -10,6 +10,8 @@ import {Button} from '@/components/ui/button';
 import {api, json} from '@/lib/api/client';
 import {useApi} from '@/lib/api/use-api';
 import {useLocale} from '@/lib/locale';
+import {CategoryPicker} from './supplier-catalog/category-picker';
+import {ProductsBrands} from './supplier-catalog/products-brands';
 
 /* ------------------------------------------------------------------ API shapes */
 
@@ -123,8 +125,8 @@ function PublicContactVisibility({supplierId}: {supplierId: string}) {
 
 /* ------------------------------------------------------------------ main component */
 
-export function SupplierDetailsModal({supplierId, onClose, onChanged, onInspect, onVerify}: {
-  supplierId: string; onClose: () => void; onChanged: () => void; onInspect: () => void; onVerify?: () => void;
+export function SupplierDetailsModal({supplierId, onClose, onChanged, onInspect, onVerify, onContinueSetup}: {
+  supplierId: string; onClose: () => void; onChanged: () => void; onInspect: () => void; onVerify?: () => void; onContinueSetup?: () => void;
 }) {
   const {t, arabic} = useLocale();
   const toast = useToast();
@@ -233,6 +235,7 @@ export function SupplierDetailsModal({supplierId, onClose, onChanged, onInspect,
           <Badge tone={statusTone(verification)}>{t(humanize(verification))}</Badge>
           {data && <Badge tone={data.status.profile_status === 'complete' ? 'success' : 'warning'}>{t(data.status.profile_status === 'complete' ? 'Profile complete' : 'Profile incomplete')}</Badge>}
           {data?.status.source === 'imported' && <Badge tone="info">{t('Imported')}</Badge>}
+          {data?.status.profile_status === 'draft' && <Badge tone="warning">{t('Draft')}</Badge>}
         </div>
       </div>
       <div className="sd-header-actions">
@@ -240,6 +243,7 @@ export function SupplierDetailsModal({supplierId, onClose, onChanged, onInspect,
           <Button type="button" variant="outline" disabled={busy} onClick={() => void cancelEdit()}>{t('Cancel')}</Button>
           <Button type="button" disabled={busy || !dirty} onClick={() => void saveAll()}>{busy ? t('Saving...') : t('Save Changes')}</Button>
         </> : <>
+          {data?.status.profile_status === 'draft' && onContinueSetup && <Button type="button" variant="outline" onClick={onContinueSetup}>{t('Continue setup')}</Button>}
           {verification !== 'verified' && onVerify && <Button type="button" variant="outline" disabled={!data} onClick={onVerify}>{t('Verify supplier')}</Button>}
           <Button type="button" disabled={!data} onClick={startEdit}><IconPencil size={16}/>{t('Edit Supplier')}</Button>
         </>}
@@ -259,8 +263,8 @@ export function SupplierDetailsModal({supplierId, onClose, onChanged, onInspect,
         <p className="notice warn">{t('Business type, services and company locations need database migration zm56c3d4e5f6 before they can be saved.')}</p>}
       <State loading={detail.loading && !data} error={detail.error} retry={detail.reload}/>
       {data && tab === 'overview' && <><OverviewTab data={data} editing={editing} drafts={drafts} setDrafts={setDrafts} missing={missing}/><PublicContactVisibility supplierId={supplierId}/></>}
-      {data && tab === 'capabilities' && <CapabilitiesTab base={base} tree={tree} editing={editing} drafts={drafts} setDrafts={setDrafts} categories={categories.data || []} busy={busy} immediate={immediate} onInspect={onInspect}/>}
-      {data && tab === 'products' && <ProductsTab base={base} data={data} editing={editing} drafts={drafts} setDrafts={setDrafts}/>}
+      {data && tab === 'capabilities' && <CapabilitiesTab supplierId={supplierId} base={base} tree={tree} editing={editing} drafts={drafts} setDrafts={setDrafts} categories={categories.data || []} busy={busy} immediate={immediate} onInspect={onInspect}/>}
+      {data && tab === 'products' && <ProductsTab supplierId={supplierId} data={data} editing={editing} drafts={drafts} setDrafts={setDrafts} onChanged={reloadAll}/>}
       {data && tab === 'contacts' && <ContactsTab base={base} data={data} tree={tree.data} editing={editing} drafts={drafts} setDrafts={setDrafts} busy={busy} immediate={immediate} missing={missing}/>}
       {data && tab === 'locations' && <LocationsTab data={data} editing={editing} drafts={drafts} setDrafts={setDrafts} missing={missing}/>}
     </div>
@@ -319,19 +323,16 @@ function OverviewTab({data, editing, drafts, setDrafts, missing}: TabProps & {da
 
 /* ------------------------------------------------------------------ Categories & Capabilities */
 
-function CapabilitiesTab({base, tree, editing, drafts, setDrafts, categories, busy, immediate, onInspect}: TabProps & {
-  base: string; tree: {data?: Tree; loading: boolean; error?: Error; reload: () => void}; categories: CategoryOption[]; busy: boolean;
+function CapabilitiesTab({supplierId, base, tree, editing, drafts, setDrafts, categories, busy, immediate, onInspect}: TabProps & {
+  supplierId: string; base: string; tree: {data?: Tree; loading: boolean; error?: Error; reload: () => void}; categories: CategoryOption[]; busy: boolean;
   immediate: (label: string, run: () => Promise<unknown>) => Promise<void>; onInspect: () => void;
 }) {
   const {t} = useLocale();
   const [filter, setFilter] = useState('');
   const [status, setStatus] = useState('');
-  const [newCategory, setNewCategory] = useState('');
+  const [picking, setPicking] = useState(false);
   const data = tree.data;
   const needle = filter.trim().toLocaleLowerCase();
-  const existing = new Set(data?.disciplines.flatMap(d => d.main_categories.flatMap(m => m.subcategories.map(s => s.category_id))).filter(Boolean));
-  const parentName = (id?: string | null) => categories.find(c => c.id === id)?.name_en;
-  const options = categories.filter(c => c.active && !existing.has(c.id)).map(c => ({id: c.id, label: c.parent_id ? `${parentName(c.parent_id) || ''} / ${c.name_en}` : c.name_en})).sort((a, b) => a.label.localeCompare(b.label));
   const visible = (sub: TreeSub, main: string, discipline: string) => (!status || sub.status === status)
     && (!needle || [discipline, main, sub.name, ...sub.brands, ...sub.sample_products, ...sub.contacts.map(c => c.name)].join(' ').toLocaleLowerCase().includes(needle));
   return <>
@@ -341,12 +342,10 @@ function CapabilitiesTab({base, tree, editing, drafts, setDrafts, categories, bu
         <option value="">{t('All statuses')}</option><option value="approved">{t('Approved')}</option><option value="pending">{t('Pending')}</option><option value="suspended">{t('Suspended')}</option><option value="rejected">{t('Rejected')}</option>
       </select>
       <Button type="button" variant="outline" onClick={onInspect}>{t('Inspect capability')}</Button>
+      <Button type="button" variant={picking ? 'default' : 'outline'} aria-expanded={picking} onClick={() => setPicking(v => !v)}><IconPlus size={16}/>{t('Select categories')}</Button>
     </div>
     {data && <p className="sd-muted">{data.summary.disciplines} {t('disciplines')} · {data.summary.main_categories} {t('main categories')} · {data.summary.subcategories} {t('subcategories')} · {data.summary.products} {t('products')} · <Badge tone="success">{data.summary.approved_groups} {t('approved')}</Badge> <Badge tone="warning">{data.summary.pending_groups} {t('pending')}</Badge></p>}
-    {editing && <div className="sd-add-row">
-      <select value={newCategory} onChange={e => setNewCategory(e.target.value)} aria-label={t('Add capability category')}><option value="">{t('Add a capability category…')}</option>{options.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}</select>
-      <Button type="button" variant="outline" disabled={busy || !newCategory} onClick={() => void immediate('Capability added', async () => { await api(`${base}/capability-groups`, {method: 'POST', body: json({category_id: newCategory})}); setNewCategory(''); })}><IconPlus size={16}/>{t('Add capability')}</Button>
-    </div>}
+    {picking && <div className="sc-panel"><CategoryPicker supplierId={supplierId} onSaved={() => { tree.reload(); window.dispatchEvent(new Event('procura:data-changed')); }}/></div>}
     <State loading={tree.loading && !data} error={tree.error} retry={tree.reload} empty={Boolean(data && !data.disciplines.length)}/>
     {data?.disciplines.map(discipline => {
       const mains = discipline.main_categories.map(main => ({...main, subcategories: main.subcategories.filter(sub => visible(sub, main.name, discipline.name))})).filter(main => main.subcategories.length);
@@ -390,7 +389,7 @@ function SubcategoryNode({base, sub, editing, drafts, setDrafts, busy, immediate
         <div><dt>{t('Delivery cities')}</dt><dd><Chips items={sub.cities} empty={t('Not specified')}/></dd></div>
         <div><dt>{t('Responsible employees')}</dt><dd><Chips items={sub.contacts.map(c => c.name + (c.is_primary ? ` (${t('primary')})` : ''))} empty={t('Company contacts')}/></dd></div>
         {editing && id && <div><dt>{t('Status')}</dt><dd><select value={draft.status || sub.status || ''} onChange={e => patch({status: e.target.value})} aria-label={t('Capability status')}><option value="approved">{t('Approved')}</option><option value="pending">{t('Pending')}</option><option value="suspended">{t('Suspended')}</option></select></dd></div>}
-        {editing && id && <div className="sd-span"><dt>{t('Matching keywords (fuzzy product words)')}</dt><dd><input value={draft.trade_keywords ?? (sub.trade_keywords || []).join(', ')} onChange={e => patch({trade_keywords: e.target.value})} aria-label={t('Matching keywords')}/></dd></div>}
+        {editing && id && <div className="sd-span"><dt>{t('Manual matching keywords (optional, advanced)')}</dt><dd><input value={draft.trade_keywords ?? (sub.trade_keywords || []).join(', ')} onChange={e => patch({trade_keywords: e.target.value})} aria-label={t('Matching keywords')}/></dd></div>}
       </dl>
       <State loading={products.loading && !products.data} error={products.error} retry={products.reload}/>
       {products.data && (products.data.items.length ? <ul className="sd-product-list">{products.data.items.map(row => <li key={row.id} className={row.material_id && removed.has(row.material_id) ? 'removed' : ''}>
@@ -410,42 +409,12 @@ function SubcategoryNode({base, sub, editing, drafts, setDrafts, busy, immediate
 
 /* ------------------------------------------------------------------ Products & Brands */
 
-function ProductsTab({base, data, editing, drafts, setDrafts}: TabProps & {base: string; data: SupplierDetail}) {
-  const {t, arabic} = useLocale();
-  const [query, setQuery] = useState(''), [debounced, setDebounced] = useState('');
-  const [discipline, setDiscipline] = useState(''), [status, setStatus] = useState(''), [offset, setOffset] = useState(0);
-  useEffect(() => { const timer = window.setTimeout(() => { setDebounced(query.trim()); setOffset(0); }, 300); return () => window.clearTimeout(timer); }, [query]);
-  const limit = 25;
-  const params = new URLSearchParams({limit: String(limit), offset: String(offset)});
-  if (debounced) params.set('q', debounced); if (discipline) params.set('discipline', discipline); if (status) params.set('status', status);
-  const page = useApi<ProductPage>(`${base}/products?${params}`, {keepPreviousData: true});
-  const rows = page.data?.items || [];
-  const total = page.data?.total || 0;
+function ProductsTab({supplierId, data, editing, drafts, setDrafts, onChanged}: TabProps & {supplierId: string; data: SupplierDetail; onChanged: () => void}) {
+  const {t} = useLocale();
   const scope = data.profile?.imported_scope_text || data.profile?.description_review.scope_text;
   const contacts = data.contacts;
-  const Prev = arabic ? IconChevronRight : IconChevronLeft, Next = arabic ? IconChevronLeft : IconChevronRight;
   return <>
-    <div className="sd-toolbar">
-      <label className="sd-search"><IconSearch size={16} aria-hidden/><input value={query} onChange={e => setQuery(e.target.value)} placeholder={t('Search products, brands, categories or contacts')} aria-label={t('Search products')}/></label>
-      <select value={discipline} onChange={e => { setDiscipline(e.target.value); setOffset(0); }} aria-label={t('Discipline')}><option value="">{t('All disciplines')}</option>{(page.data?.disciplines || []).map(d => <option key={d} value={d}>{t(d)}</option>)}</select>
-      <select value={status} onChange={e => { setStatus(e.target.value); setOffset(0); }} aria-label={t('Capability status')}><option value="">{t('All statuses')}</option><option value="approved">{t('Approved')}</option><option value="pending">{t('Pending')}</option></select>
-    </div>
-    <State loading={page.loading && !page.data} error={page.error} retry={page.reload}/>
-    {page.data && (rows.length ? <div className="sd-table" aria-busy={page.loading}>
-      <table><thead><tr>{['Product description', 'Discipline', 'Main category', 'Subcategory', 'Brand', 'Responsible contact', 'Capability status'].map(h => <th key={h} scope="col">{t(h)}</th>)}</tr></thead>
-        <tbody>{rows.map(row => <tr key={row.id}>
-          <td>{arabic && row.description_ar ? row.description_ar : row.description}{row.unit && <small className="sd-muted"> · {row.unit}</small>}</td>
-          <td>{row.discipline ? t(row.discipline) : '—'}</td><td>{row.main_category || '—'}</td><td>{row.subcategory || '—'}</td>
-          <td>{row.brands.length ? row.brands.join(', ') : '—'}</td>
-          <td>{row.contacts.length ? row.contacts.map(c => c.name).join(', ') : <span className="sd-muted">{t('Company contacts')}</span>}</td>
-          <td><Badge tone={statusTone(row.status)}>{t(row.source === 'imported_source' ? 'Pending catalog link' : humanize(row.status))}</Badge></td>
-        </tr>)}</tbody></table>
-    </div> : <Empty title={debounced || discipline || status ? t('No products match these filters') : t('No products recorded')}/>)}
-    {total > limit && <div className="sd-pager">
-      <span>{offset + 1}–{Math.min(offset + limit, total)} {t('of')} {total}</span>
-      <Button type="button" variant="outline" size="sm" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - limit))}><Prev size={15}/>{t('Previous')}</Button>
-      <Button type="button" variant="outline" size="sm" disabled={offset + limit >= total} onClick={() => setOffset(offset + limit)}>{t('Next')}<Next size={15}/></Button>
-    </div>}
+    <ProductsBrands supplierId={supplierId} onChanged={onChanged}/>
     {scope && <Section title={t('Imported scope of supply (source text)')}><p className="sd-muted sd-description">{scope}</p></Section>}
     {editing && <Section title={t('Imported product sources')}>
       <p className="sd-muted">{t('Source wording is used for fuzzy RFQ matching. Separate products with semicolons. Empty values are rejected.')}</p>
