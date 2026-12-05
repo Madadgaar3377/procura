@@ -61,7 +61,7 @@ def _warranty_months(line: QuoteLine, terms: dict) -> int | None:
 
 def compare(db, rfq: RFQ, weights: dict | None = None) -> dict:
     weights = normalize_weights(weights if weights is not None else rfq.scoring_weights)
-    items = db.scalars(select(RFQItem).where(RFQItem.rfq_id == rfq.id,RFQItem.is_active.is_(True)).order_by(RFQItem.created_at, RFQItem.id)).all()
+    items = db.scalars(select(RFQItem).where(RFQItem.rfq_id == rfq.id,RFQItem.is_active.is_(True)).order_by(RFQItem.line_number, RFQItem.created_at, RFQItem.id)).all()
     quotes = db.scalars(select(Quotation).where(Quotation.rfq_id == rfq.id, Quotation.status.in_(RANKABLE | {'rejected'}))).all()
     ids = [q.id for q in quotes]
     lines_by_quote: dict[str, list[QuoteLine]] = {qid: [] for qid in ids}

@@ -56,8 +56,12 @@ FIELD_ALIASES: dict[str, set[str]] = {
     'source_code': {'sn', 's no', 'serial no', 'serial number', 'material id', 'material code', 'source material id', 'source material code', 'material source id', 'item code', 'source code', 'item number', 'material number'},
     'expenditure_code': {'expenditure', 'expenditures', 'expenditure code', 'expenditure classification', 'expenditure classification code', 'classification code'},
     'unit': {'unit', 'uom', 'unit of measure', 'unit of measurement','الوحدة','وحدة'},
-    'specifications': {'technical specifications', 'technical specification', 'specifications', 'specification', 'technical description'},
-    'discipline': {'discipline', 'trade', 'material discipline'},
+    'specifications': {'technical specifications', 'technical specification', 'specifications', 'specification', 'technical description',
+                       'specs', 'spec', 'technical requirements', 'المواصفات', 'المواصفات الفنية'},
+    'discipline': {'discipline', 'trade', 'material discipline', 'التخصص'},
+    # Buyer RFQ optional requirements. Material Master imports ignore them.
+    'required_brand': {'required brand', 'brand', 'preferred brand', 'brand requirement', 'make', 'العلامة التجارية', 'العلامة التجارية المطلوبة'},
+    'model': {'model', 'model no', 'model number', 'required model', 'الطراز'},
 }
 REFERENCE_SHEET = re.compile(r'(^|[^a-z])(example|instructions|reference|suggested|proposal|lookup|legend|classification map|expenditures?)([^a-z]|$)', re.IGNORECASE)
 

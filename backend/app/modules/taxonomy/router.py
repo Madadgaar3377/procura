@@ -383,13 +383,9 @@ def list_units(db:Session=Depends(get_db)):
     cache_epoch=catalog_cache.version()
     cached=catalog_cache.get('measurement-units',{},cache_epoch)
     if cached is not None:return cached
-    configured={unit.code:{'code':unit.code,'name_en':unit.name_en,'sort_order':unit.sort_order}
+    configured={unit.code:{'id':unit.id,'code':unit.code,'name_en':unit.name_en,'sort_order':unit.sort_order}
                 for unit in db.scalars(select(MeasurementUnit).where(MeasurementUnit.active.is_(True))).all()}
-    disabled=set(db.scalars(select(MeasurementUnit.code).where(MeasurementUnit.active.is_(False))).all())
-    for code,name in UNIT_NAMES.items():
-        if code in disabled:continue
-        configured.setdefault(code,{'code':code,'name_en':name,'sort_order':1000})
-    result=sorted(configured.values(),key=lambda item:(item['sort_order'],item['code']))
+    result=sorted(configured.values(),key=lambda item:item['code'].casefold())
     catalog_cache.set('measurement-units',{},result,ttl=180,epoch=cache_epoch)
     return result
 

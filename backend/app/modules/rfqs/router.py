@@ -59,7 +59,7 @@ def contents(db,rfq):
     attachments += [{'id':f.id,'filename':f.safe_filename,'content_type':f.content_type,'size':f.size_bytes}
         for f in db.scalars(select(StoredFile).where(StoredFile.entity_type=='rfq',StoredFile.entity_id==rfq.id,
             StoredFile.status=='available',StoredFile.deleted_at.is_(None))).all()]
-    return {'rfq':data,'items':[record(i) for i in db.scalars(select(RFQItem).where(RFQItem.rfq_id==rfq.id,RFQItem.is_active.is_(True)).order_by(RFQItem.created_at,RFQItem.id)).all()],
+    return {'rfq':data,'items':[record(i) for i in db.scalars(select(RFQItem).where(RFQItem.rfq_id==rfq.id,RFQItem.is_active.is_(True)).order_by(RFQItem.line_number, RFQItem.created_at,RFQItem.id)).all()],
             'attachments':[{key:entry[key] for key in ('id','filename','content_type','size')} for entry in attachments]}
 
 def prepare_line(db, entry, *, unit_cache=None, parents_with_children=None):
@@ -151,7 +151,7 @@ def create(payload:RFQIn,user:User=Depends(current_user),db:Session=Depends(get_
     rfq=RFQ(reference='RFQ-'+__import__('uuid').uuid4().hex[:12].upper(),buyer_org_id=org.id,client_request_id=payload.client_request_id,title=payload.title,city=payload.city,response_deadline=payload.response_deadline,required_qualifications=payload.required_qualifications,project_name=payload.project_name,required_delivery_date=payload.required_delivery_date,additional_instructions=payload.additional_instructions,delivery_address=payload.delivery_address,delivery_country=payload.delivery_country,updated_by_user_id=user.id)
     try:
         db.add(rfq);db.flush()
-        for entry in lines:db.add(RFQItem(rfq_id=rfq.id,**{key:value for key,value in entry.items() if key!='id'}))
+        for position,entry in enumerate(lines,1):db.add(RFQItem(rfq_id=rfq.id,line_number=position,**{key:value for key,value in entry.items() if key!='id'}))
         audit(db,user,'rfq.created',org.id,rfq.id);db.commit()
     except IntegrityError:
         db.rollback()
@@ -249,8 +249,9 @@ def update_draft(rfq_id:str,payload:RFQIn,user:User=Depends(current_user),db:Ses
     submitted=[line['id'] for line in lines if line.get('id')]
     if len(submitted)!=len(set(submitted)) or any(item_id not in existing for item_id in submitted):
         raise HTTPException(422,'An RFQ material ID does not belong to this draft')
-    for line in lines:
+    for position,line in enumerate(lines,1):
         item_id=line.pop('id',None)
+        line['line_number']=position
         if item_id:
             item=existing.pop(item_id)
             for field,value in line.items():setattr(item,field,value)

@@ -72,12 +72,20 @@ def accept_all(e,key):
 
 def test_template_real_xlsx_numeric_examples_and_actual_terminology(env):
     e=env;response=e.client.get('/api/v1/rfqs/imports/template?org_id=org');assert response.status_code==200
-    book=load_workbook(BytesIO(response.content));assert book.sheetnames==['Materials','Instructions']
+    book=load_workbook(BytesIO(response.content));assert book.sheetnames==['Materials','Example','Instructions','Unit Reference']
     assert list(next(book['Materials'].values))==imp.HEADERS
-    assert book['Materials']['E2'].value==128.38 and book['Materials']['E2'].number_format=='0.000'
+    assert imp.HEADERS[:6]==['Main Category','Subcategory','Description','Specification','Unit','Quantity']
+    assert book['Example']['F2'].value==474 and book['Example']['D2'].value=='DN600, PN16'
     assert any('Plumbing / Pipes' in str(row[0]) for row in book['Instructions'].values)
-    key=upload(e,response.content,'template.xlsx');job=work(e,key)
+    # The blank template uploads no examples; a buyer fills the Materials sheet.
+    sheet=book['Materials']
+    for r,row in enumerate([['Plumbing','Pipes','Boosted Cold Water (BCW) Pipe Ø20','PN16','m',128.38],['Plumbing','Pipe Fittings','BCW Pipe Tee Ø32','','nr',4],
+                            ['Electrical','Cables','Copper Cable','4C x 16mm²','m',150],['Fire Fighting','Pipes','Fire Fighting Steel Pipe','DN100','m',50]],2):
+        for c,value in enumerate(row,1):sheet.cell(r,c,value)
+    out=BytesIO();book.save(out)
+    key=upload(e,out.getvalue(),'template.xlsx');job=work(e,key)
     assert job['total']==4 and job['matched']==1,job
+    assert [r['specifications'] for r in job['rows']]==['PN16','','4C x 16mm²','DN100'] and not job['legacy_template']
 
 
 def test_exact_import_confirm_preserves_ids_decimals_and_publication_only_matching(env):

@@ -19,13 +19,13 @@ export function UploadDropzone({file,disabled,onSelect,onError}:{file?:File;disa
  </div>;
 }
 
-export function DownloadAction({path,filename,children,onError,disabled=false}:{path:string;filename:string;children:React.ReactNode;onError:(message:string)=>void;disabled?:boolean}){
+export function DownloadAction({path,filename,children,onError,onDone,disabled=false}:{path:string;filename:string;children:React.ReactNode;onError:(message:string)=>void;onDone?:()=>void;disabled?:boolean}){
  const {arabic}=useLocale(),[loading,setLoading]=useState(false),pending=useRef(false),controller=useRef<AbortController|null>(null);
  useEffect(()=>()=>controller.current?.abort(),[]);
  async function download(){if(pending.current||disabled)return;pending.current=true;setLoading(true);controller.current=new AbortController();try{
   const response=await fetch(apiUrl(path),{credentials:'include',cache:'no-store',signal:controller.current.signal});
   if(!response.ok){const body=await response.json().catch(()=>null);throw new ApiError(response.status,body?.detail,response.headers.get('Retry-After'),response.headers.get('X-Request-ID'));}
-  const blob=await response.blob(),url=URL.createObjectURL(blob),anchor=document.createElement('a');anchor.href=url;anchor.download=filename;document.body.append(anchor);anchor.click();anchor.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  const blob=await response.blob(),url=URL.createObjectURL(blob),anchor=document.createElement('a');anchor.href=url;anchor.download=filename;document.body.append(anchor);anchor.click();anchor.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);onDone?.();
  }catch(error){if(!controller.current?.signal.aborted)onError(error instanceof Error?error.message:(arabic?'تعذر إعداد التنزيل.':'Could not prepare download.'));}finally{pending.current=false;setLoading(false);}}
  return <Button type="button" variant="outline" className="admin-download" disabled={disabled||loading} onClick={()=>void download()} aria-busy={loading}>{loading?<IconLoader2 className="admin-spin" size={17}/>:<IconDownload size={17}/>}<span>{loading?(arabic?'جارٍ إعداد التنزيل…':'Preparing download…'):children}</span></Button>;
 }

@@ -5,6 +5,7 @@ import { api, json } from '@/lib/api/client';
 import type { Schemas } from '@/lib/api/generated/schema';
 import { useLocale } from '@/lib/locale';
 import { Button } from '@/components/ui/button';
+import { SearchableSelect } from '@/features/shared/searchable-select';
 import type { MaterialLine } from './material-row';
 import { keepBuyerDescription } from './buyer-description';
 import './grouped-rfq-materials.css';
@@ -295,17 +296,7 @@ export function QuickMaterialEntry({
           />
         </label>
 
-        <label className="field">
-          {w('Unit', 'الوحدة')}
-          <select value={unit} onChange={(e) => setUnit(e.target.value)}>
-            <option value="">{w('Select unit', 'اختر الوحدة')}</option>
-            {units.map((u) => (
-              <option key={u.code} value={u.code}>
-                {u.code} — {u.name_en}
-              </option>
-            ))}
-          </select>
-        </label>
+        <SearchableSelect label={w('Unit', 'الوحدة')} value={unit} onChange={setUnit} options={units.map(u=>({value:u.code,label:u.code}))}/>
 
         <label className="field">
           {w('Quantity', 'الكمية')}

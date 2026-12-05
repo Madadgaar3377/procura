@@ -17,7 +17,7 @@ import unicodedata
 
 import httpx
 from pydantic import BaseModel, Field, ValidationError
-from sqlalchemy import func, literal, or_, select, union_all
+from sqlalchemy import case, func, literal, or_, select, union_all
 
 from app import catalog_cache
 from app.config import get_settings
@@ -131,7 +131,7 @@ def unit_aliases(unit: str | None) -> list[str]:
     canon = canonical_unit(unit)
     mapping = {
         'NO.': ['NO.', 'NR', 'nr', 'NO', 'NOS', 'PCS', 'EA', 'No.', 'unit'],
-        'M': ['M', 'm', 'LM', 'lm'],
+        'M': ['M', 'm', 'LM', 'lm', 'MTR'],
         'M2': ['M2', 'm2', 'SQM', 'sqm'],
         'M3': ['M3', 'm3', 'CBM', 'cbm'],
         'KG': ['KG', 'kg'],
@@ -139,6 +139,57 @@ def unit_aliases(unit: str | None) -> list[str]:
         'SET': ['SET', 'set'],
     }
     return list(dict.fromkeys([unit, canon, *mapping.get(canon, [])]))
+
+
+# Approved equivalence groups (canonical code first). Only codes inside one group are
+# interchangeable; anything else, including MT (metric ton) vs M (metre), is distinct.
+UNIT_EQUIVALENTS: tuple[tuple[str, ...], ...] = (
+    ('NO.', 'NR', 'NO', 'NOS', 'PCS', 'PC', 'EA', 'EACH', 'UNIT'),
+    ('M', 'MTR', 'LM', 'METRE', 'METER'),
+    ('M2', 'SQM'),
+    ('M3', 'CBM', 'CUM'),
+    ('KG', 'KGS'),
+    ('SET',),
+)
+
+
+def unit_group(code: str | None) -> tuple[str, ...]:
+    canon = canonical_unit(code or '')
+    raw = normalize_unit(code or '')
+    for group in UNIT_EQUIVALENTS:
+        if canon in group or raw in group:
+            return group
+    return (raw,) if raw == canon else (raw, canon)
+
+
+def same_unit(left: str | None, right: str | None) -> bool:
+    if not left or not right:
+        return False
+    return normalize_unit(left) == normalize_unit(right) or canonical_unit(left) == canonical_unit(right)         or set(unit_group(left)) == set(unit_group(right))
+
+
+def resolve_unit(raw: str | None, active: set[str]) -> tuple[str, str | None]:
+    """Map a spreadsheet unit to exactly one active Measurement Unit code.
+
+    Returns (code, issue). The literal code wins, then the existing canonical alias,
+    then the single active member of its approved equivalence group. Unknown or
+    ambiguous units are never guessed: the original text is kept with an issue.
+    """
+    text = (raw or '').strip()
+    if not text:
+        return '', 'Unit is required'
+    literal = normalize_unit(text)
+    if literal in active:
+        return literal, None
+    canon = canonical_unit(text)
+    if canon in active:
+        return canon, None
+    options = [code for code in unit_group(text) if code in active]
+    if len(options) == 1:
+        return options[0], None
+    if len(options) > 1:
+        return canon, f'Unit "{text}" matches more than one approved unit ({", ".join(options)}); choose one'
+    return canon, f'Unknown unit "{text}"; choose an approved measurement unit'
 
 
 def extract_keywords(text: str) -> set[str]:
@@ -1071,7 +1122,10 @@ def shortlist(db, rows, categories):
         tokens = sorted(set(tokens), key=len, reverse=True)[:3]
         exact = or_(Material.normalized_description == name, func.lower(Material.name_en) == name, Material.name_ar == row['description'])
         search = [exact]
-        technical = attributes(row['description'] + ' ' + row.get('specifications', ''))
+        # Identity comes from the description. Specification sizes (DN600, 4C x 16mm2)
+        # are project requirements: they rank catalogue variants, never exclude a product.
+        technical = attributes(row['description'])
+        spec_technical = attributes(row.get('specifications', '') or '')
         for token in tokens:
             escaped = token.replace('_', '\\_').replace('%', '\\%')
             search.extend([
@@ -1089,9 +1143,13 @@ def shortlist(db, rows, categories):
         query = select(literal(index).label('row_index'), Material.id).where(Material.active.is_(True), Material.unit.in_(aliases), or_(*search))
         numbers = set(technical.get('diameter', technical.get('size_mm', [])))
         numbers.update(number for dimension in technical.get('dimensions', []) for number in re.findall(r'\d+(?:\.\d+)?', dimension))
-        for number in numbers:
+        def spelled(number):
             spellings = {number, *(''.join(chr(zero + int(char)) if char.isdigit() else char for char in number) for zero in (0x660, 0x6f0))}
-            query = query.where(or_(*[column.contains(spelling) for spelling in spellings for column in (Material.name_en, Material.name_ar, Material.description)]))
+            return or_(*[column.contains(spelling) for spelling in spellings for column in (Material.name_en, Material.name_ar, Material.description)])
+        for number in numbers:
+            query = query.where(spelled(number))
+        preferred = set(spec_technical.get('diameter', spec_technical.get('size_mm', []))) - numbers
+        preference = case((or_(*[spelled(number) for number in sorted(preferred)]), 1), else_=0) if preferred else literal(0)
         if synonyms:
             matching_categories = [c.id for c in categories.values() if any(word in normalize_text(c.name_en + ' ' + (c.name_ar or '')) for word in synonyms)]
             query = query.where(or_(Material.category_id.in_(matching_categories), *[column.ilike('%' + word + '%') for word in synonyms for column in (Material.name_en, Material.name_ar, Material.description)]))
@@ -1100,7 +1158,7 @@ def shortlist(db, rows, categories):
             query = query.where(or_(Material.main_category_id == row['main_category_id'], Material.category_id.in_(leaves)))
         if row.get('subcategory_id'):
             query = query.where(or_(Material.subcategory_id == row['subcategory_id'], Material.category_id == row['subcategory_id']))
-        query = query.order_by(exact.desc(), Material.code, Material.id).limit(12)
+        query = query.order_by(exact.desc(), preference.desc(), Material.code, Material.id).limit(12)
         statements.append(select(query.subquery()))
     if not statements:
         return [[] for _ in rows]
@@ -1114,7 +1172,10 @@ def shortlist(db, rows, categories):
             continue
         hierarchy = ' / '.join(categories[c].name_en for c in (main, sub) if c)
         text = ' '.join([m.name_en, m.name_ar or '', m.description or '', hierarchy])
-        original = ' '.join([rows[index]['description'], rows[index].get('specifications', ''), rows[index].get('group', '')])
+        # The buyer's specification is a project requirement (DN600, PN16, 4C x 16mm2),
+        # not part of the Material Master identity. It is checked for contradictions by
+        # technical_conflict below, never required to appear in the catalogue name.
+        original = ' '.join([rows[index]['description'], rows[index].get('group', '')])
         if not compatible(original, text):
             continue
         # RGB vs daylight, Cat6 vs Cat6a...: never suggest a technically different product.

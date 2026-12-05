@@ -30,7 +30,7 @@ def _invitation_items(db, rfq_id: str, invitations: list[Invitation]) -> dict[st
 
 
 def buyer_tracking(db, rfq: RFQ) -> dict:
-    items = db.scalars(select(RFQItem).where(RFQItem.rfq_id == rfq.id,RFQItem.is_active.is_(True)).order_by(RFQItem.created_at, RFQItem.id)).all()
+    items = db.scalars(select(RFQItem).where(RFQItem.rfq_id == rfq.id,RFQItem.is_active.is_(True)).order_by(RFQItem.line_number, RFQItem.created_at, RFQItem.id)).all()
     invitations = db.scalars(select(Invitation).where(Invitation.rfq_id == rfq.id)).all()
     covered = _invitation_items(db, rfq.id, invitations)
     quotes = db.scalars(select(Quotation).where(Quotation.rfq_id == rfq.id)).all()

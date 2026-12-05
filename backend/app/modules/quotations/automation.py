@@ -17,7 +17,7 @@ def build_draft(db,invitation,*,basis='supply',automatic=False,allow_empty=True)
     """
     old=db.scalar(select(Quotation).where(Quotation.invitation_id==invitation.id))
     if old:return old
-    items=db.scalars(select(RFQItem).where(RFQItem.rfq_id==invitation.rfq_id,RFQItem.is_active.is_(True)).order_by(RFQItem.created_at,RFQItem.id)).all()
+    items=db.scalars(select(RFQItem).where(RFQItem.rfq_id==invitation.rfq_id,RFQItem.is_active.is_(True)).order_by(RFQItem.line_number, RFQItem.created_at,RFQItem.id)).all()
     from app.modules.procurement.portal import matched_item_ids
     matched=set(matched_item_ids(db,invitation))
     if matched:items=[item for item in items if item.id in matched]

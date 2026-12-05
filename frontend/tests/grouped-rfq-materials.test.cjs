@@ -23,6 +23,7 @@ function loadModule() {
     if (specifier === '@/lib/api/client') return { apiUrl: (p) => p };
     if (specifier === '@/lib/locale') return { useLocale: () => ({ t: (s) => s, arabic: false }) };
     if (specifier === '@/components/ui/button') return { Button: () => null };
+    if (specifier === '@/features/shared/toast') return { useToast: () => ({success(){}, error(){}}) };
     throw new Error(`Unexpected require: ${specifier}`);
   };
   vm.runInNewContext(compiled, { exports: mod.exports, module: mod, require: fakeRequire });

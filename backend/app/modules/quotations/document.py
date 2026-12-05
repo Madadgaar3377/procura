@@ -97,7 +97,9 @@ def quotation_document(db, quote, lines):
         return {
             'name': org.name,
             'city': org.city,
+            'country': org.country,
             'address': org.address,
+            'website': org.website,
             'cr_number': org.cr_number,
             'vat_number': org.vat_number,
             'email': org.business_email,
@@ -120,7 +122,9 @@ def quotation_document(db, quote, lines):
             'offered_description': line.offered_description,
             'brand': line.brand or '',
             'model': line.model or '',
-            'specification': line.offered_specs or '',
+            # The quoted snapshot is authoritative; an empty snapshot specification stays empty.
+            'specification': '\n'.join(filter(None, [original.get('specifications') if original.get('description') else (req.specifications if req else ''),
+                                                     f'Offered: {line.offered_specs}' if line.offered_specs else ''])),
             'quantity': str(line.quantity),
             'unit': original.get('unit') or (req.unit if req else ''),
             'unit_price': str(Decimal(line.unit_price).quantize(Decimal('.01'), rounding=ROUND_HALF_UP)),
@@ -136,7 +140,7 @@ def quotation_document(db, quote, lines):
 
     # Net before VAT is derived from the authoritative totals, never re-priced here.
     totals = {**totals, 'discount': totals.get('discount', '0.00'), 'delivery_charge': totals.get('delivery_charge', '0.00'),
-              'net_amount': str(money(d(totals['total']) - d(totals['vat'])))}
+              'net_amount': str(money(d(totals['subtotal']) - d(totals.get('discount', '0.00'))))}
     return {
         'template_key': terms.get('template_key', 'standard_v1'),
         'supplier': company(supplier),
@@ -164,7 +168,7 @@ def quotation_document(db, quote, lines):
     }
 
 
-def build_quotation_pdf(doc: dict, *, lang: str = 'en', template_key: str | None = None) -> bytes:
+def build_quotation_pdf(doc: dict, *, lang: str = 'en', template_key: str | None = None, logo=None) -> bytes:
     """Render a professional bilingual (EN/AR + RTL) quotation PDF."""
     arabic = (lang or 'en').lower() == 'ar'
     tpl = QUOTATION_TEMPLATES.get(template_key or doc.get('template_key') or 'standard_v1', QUOTATION_TEMPLATES['standard_v1'])
@@ -202,14 +206,17 @@ def build_quotation_pdf(doc: dict, *, lang: str = 'en', template_key: str | None
             'phone': 'الهاتف',
             'email': 'البريد الإلكتروني',
             'col_idx': '#',
-            'col_desc': 'الوصف والمواصفات',
+            'col_desc': 'الوصف',
+            'col_spec': 'المواصفات',
             'col_brand': 'العلامة التجارية',
             'col_unit': 'الوحدة',
             'col_qty': 'الكمية',
             'col_price': 'سعر الوحدة',
+            'col_discount': 'الخصم %',
             'col_total': 'الإجمالي',
             'subtotal': 'المجموع الفرعي',
             'discount': 'الخصم',
+            'net_amount': 'الصافي',
             'delivery': 'رسوم التوصيل',
             'vat': 'ضريبة القيمة المضافة',
             'grand_total': 'الإجمالي النهائي',
@@ -219,6 +226,8 @@ def build_quotation_pdf(doc: dict, *, lang: str = 'en', template_key: str | None
             'conditions': 'الشروط والأحكام',
             'source_auto': 'عرض سعر تلقائي من قائمة الأسعار المعتمدة',
             'source_manual': 'عرض سعر مُعد يدوياً',
+            'project': 'المشروع',
+            'lead_time': 'مدة التوريد',
         }
         if arabic
         else {
@@ -235,14 +244,17 @@ def build_quotation_pdf(doc: dict, *, lang: str = 'en', template_key: str | None
             'phone': 'Phone',
             'email': 'Email',
             'col_idx': '#',
-            'col_desc': 'Material Description & Specifications',
+            'col_desc': 'Description',
+            'col_spec': 'Specification',
             'col_brand': 'Brand / Model',
             'col_unit': 'Unit',
             'col_qty': 'Qty',
             'col_price': 'Unit Price',
+            'col_discount': 'Discount %',
             'col_total': 'Line Total',
             'subtotal': 'Subtotal',
             'discount': 'Discount',
+            'net_amount': 'Net Amount',
             'delivery': 'Delivery Charges',
             'vat': 'VAT',
             'grand_total': 'Grand Total',
@@ -252,6 +264,8 @@ def build_quotation_pdf(doc: dict, *, lang: str = 'en', template_key: str | None
             'conditions': 'Commercial Conditions',
             'source_auto': 'Automatically generated from Supplier Private Price Book',
             'source_manual': 'Manually prepared quotation',
+            'project': 'Project',
+            'lead_time': 'Lead time',
         }
     )
 
@@ -265,13 +279,24 @@ def build_quotation_pdf(doc: dict, *, lang: str = 'en', template_key: str | None
     terms = doc.get('commercial_terms') or {}
     currency = doc.get('currency') or totals.get('currency') or 'SAR'
 
+    if logo is not None:
+        story.append(logo)
+        story.append(Spacer(1, 3 * mm))
+    else:
+        story.append(P(supplier.get('name') or '', title_style))
     story.append(P(f"{labels['title']} — {doc.get('quotation_reference', '')}", title_style))
     source_note = labels['source_auto'] if doc.get('submission_source') in {'automatic', 'automatic_draft'} else labels['source_manual']
-    story.append(P(f"{labels['rfq_ref']}: {doc.get('rfq_reference', '')}  |  {labels['date']}: {str(doc.get('quotation_date', ''))[:10]}  |  {labels['validity']}: {doc.get('validity_date') or '-'}  |  {source_note}", sub_style))
+    from app.modules.procurement.branding import business_datetime
+    from datetime import datetime
+    raw_date = doc.get('quotation_date')
+    quotation_date = business_datetime(datetime.fromisoformat(raw_date.replace('Z', '+00:00'))) if raw_date else '-'
+    story.append(P(f"{labels['rfq_ref']}: {doc.get('rfq_reference', '')}  |  {labels['date']}: {quotation_date}  |  {labels['validity']}: {doc.get('validity_date') or '-'}  |  {source_note}  |  {doc.get('status', '')}", sub_style))
+    if doc.get('rfq_title'):
+        story.append(P(f"{labels['project']}: {doc['rfq_title']}", sub_style))
 
     def party_block(heading: str, info: dict) -> list[str]:
         parts = [f"{heading}: {info.get('name') or '-'}"]
-        loc = ', '.join(v for v in [info.get('address'), info.get('city')] if v)
+        loc = ', '.join(v for v in [info.get('address'), info.get('city'), info.get('country')] if v)
         if loc:
             parts.append(f"{labels['address']}: {loc}")
         if info.get('cr_number'):
@@ -282,6 +307,8 @@ def build_quotation_pdf(doc: dict, *, lang: str = 'en', template_key: str | None
             parts.append(f"{labels['email']}: {info['email']}")
         if info.get('phone'):
             parts.append(f"{labels['phone']}: {info['phone']}")
+        if info.get('website'):
+            parts.append(info['website'])
         return parts
 
     supplier_text = '\n'.join(party_block(labels['supplier'], supplier))
@@ -304,13 +331,16 @@ def build_quotation_pdf(doc: dict, *, lang: str = 'en', template_key: str | None
     headers = [
         labels['col_idx'],
         labels['col_desc'],
+        labels['col_spec'],
         labels['col_brand'],
         labels['col_unit'],
         labels['col_qty'],
         f"{labels['col_price']} ({currency})",
+        labels['col_discount'],
         f"{labels['col_total']} ({currency})",
     ]
-    col_widths = [9 * mm, 64 * mm, 29 * mm, 16 * mm, 16 * mm, 24 * mm, 24 * mm]
+    # 182 mm printable width: Description and Specification are separate columns.
+    col_widths = [8 * mm, 35 * mm, 34 * mm, 20 * mm, 13 * mm, 13 * mm, 21 * mm, 16 * mm, 22 * mm]
     if arabic:
         headers = list(reversed(headers))
         col_widths = list(reversed(col_widths))
@@ -318,17 +348,17 @@ def build_quotation_pdf(doc: dict, *, lang: str = 'en', template_key: str | None
     table_data = [[P(h, header_cell) for h in headers]]
     for idx, line in enumerate(doc.get('lines') or [], start=1):
         desc = line.get('offered_description') or line.get('description') or ''
-        specs = line.get('specification') or ''
-        if specs:
-            desc = f'{desc}\n{specs}'
+        specs = line.get('specification') or '-'
         brand_model = ' / '.join(v for v in [line.get('brand'), line.get('model')] if v) or '-'
         row_vals = [
             str(idx),
             desc,
+            specs,
             brand_model,
             line.get('unit') or '-',
             str(line.get('quantity') or '0'),
             str(line.get('unit_price') or '0.00'),
+            str(line.get('discount_percent') or '0'),
             str(line.get('line_total') or line.get('subtotal') or '0.00'),
         ]
         if arabic:
@@ -355,6 +385,7 @@ def build_quotation_pdf(doc: dict, *, lang: str = 'en', template_key: str | None
     ]
     if totals.get('discount') and Decimal(str(totals['discount'])) > 0:
         summary_rows.append((labels['discount'], f"-{totals['discount']} {currency}"))
+    summary_rows.append((labels['net_amount'], f"{totals.get('net_amount', '0.00')} {currency}"))
     if totals.get('delivery_charge') and Decimal(str(totals['delivery_charge'])) > 0:
         summary_rows.append((labels['delivery'], f"{totals['delivery_charge']} {currency}"))
     summary_rows.append((labels['vat'], f"{totals.get('vat', '0.00')} {currency}"))
@@ -383,14 +414,16 @@ def build_quotation_pdf(doc: dict, *, lang: str = 'en', template_key: str | None
             term_lines.append(f"{labels['payment']}: {terms['payment_terms']}")
         if terms.get('delivery_terms'):
             term_lines.append(f"{labels['delivery_terms']}: {terms['delivery_terms']}")
+        leads = sorted({str(line.get('lead_days')) for line in doc.get('lines') or [] if line.get('lead_days') is not None})
+        if leads:
+            term_lines.append(f"{labels['lead_time']}: {', '.join(leads)} days")
         if terms.get('terms_and_conditions'):
             term_lines.append(f"{labels['conditions']}: {terms['terms_and_conditions']}")
         if not term_lines:
             term_lines.append('-')
         story.append(P('\n'.join(term_lines)))
 
-    story.append(Spacer(1, 6 * mm))
-    story.append(P(tpl['footer_ar'] if arabic else tpl['footer_en'], sub_style))
-
-    pdf.build(story)
+    from app.modules.procurement.branding import page_footer
+    footer = lambda canvas, document: page_footer(canvas, document, arabic=arabic)
+    pdf.build(story, onFirstPage=footer, onLaterPages=footer)
     return buf.getvalue()

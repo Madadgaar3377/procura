@@ -647,7 +647,7 @@ def _match_batch(
         select(RFQItem, Material)
         .outerjoin(Material, Material.id == RFQItem.material_id)
         .where(RFQItem.rfq_id == rfq.id, RFQItem.is_active.is_(True))
-        .order_by(RFQItem.created_at, RFQItem.id)
+        .order_by(RFQItem.line_number, RFQItem.created_at, RFQItem.id)
     ).all()
     if not requested:
         return empty
@@ -1964,7 +1964,7 @@ def run_matching_job(
                 # skip redundant re-evaluation unless an explicit admin rerun/restart was requested.
                 active_items = db.scalars(
                     select(RFQItem).where(RFQItem.rfq_id == rfq.id, RFQItem.is_active.is_(True))
-                    .order_by(RFQItem.created_at, RFQItem.id)
+                    .order_by(RFQItem.line_number, RFQItem.created_at, RFQItem.id)
                 ).all()
                 fp = rfq_fingerprint(rfq, active_items)
                 is_explicit_rerun = bool(

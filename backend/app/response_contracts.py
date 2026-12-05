@@ -71,6 +71,7 @@ class PricePolicyOut(ResponseModel):
     require_capability_approval: bool
 
 class UnitOptionOut(ResponseModel):
+    id: str
     code: str
     name_en: str
     sort_order: int

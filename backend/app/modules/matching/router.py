@@ -29,7 +29,7 @@ def admin_diagnostics(rfq_id:str,user:User=Depends(current_user),db:Session=Depe
     if not rfq:raise HTTPException(404,'RFQ not found')
     from app.modules.matching.service import active_categories, resolve_item_scopes, taxonomy_label
     from app.modules.rfqs.material_matching import classify_material_description
-    items=db.execute(select(RFQItem,Material).outerjoin(Material,Material.id==RFQItem.material_id).where(RFQItem.rfq_id==rfq.id,RFQItem.is_active.is_(True)).order_by(RFQItem.created_at,RFQItem.id)).all()
+    items=db.execute(select(RFQItem,Material).outerjoin(Material,Material.id==RFQItem.material_id).where(RFQItem.rfq_id==rfq.id,RFQItem.is_active.is_(True)).order_by(RFQItem.line_number, RFQItem.created_at,RFQItem.id)).all()
     categories=active_categories(db)
     scopes,material_info=resolve_item_scopes(db,items,categories)
     names={cid:c.name_en for cid,c in categories.items()}

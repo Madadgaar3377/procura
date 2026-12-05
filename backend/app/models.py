@@ -643,6 +643,7 @@ class RFQ(TimeID, Base):
 class RFQItem(TimeID, Base):
     __tablename__='rfq_items'
     rfq_id: Mapped[str] = mapped_column(ForeignKey('rfqs.id'), index=True)
+    line_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
     material_id: Mapped[str | None] = mapped_column(ForeignKey('materials.id'), nullable=True, index=True)
     main_category_id: Mapped[str | None] = mapped_column(ForeignKey('categories.id'), nullable=True, index=True)
     subcategory_id: Mapped[str | None] = mapped_column(ForeignKey('categories.id'), nullable=True, index=True)

@@ -158,7 +158,10 @@ def export_quote_pdf(
         raise HTTPException(404, 'Quotation not found')
     lines = db.scalars(select(QuoteLine).where(QuoteLine.quotation_id == quote.id)).all()
     doc = quotation_document(db, quote, lines)
-    pdf_bytes = build_quotation_pdf(doc, lang=lang, template_key=template_key)
+    from app.modules.procurement.branding import organization_logo
+    from reportlab.lib.units import mm
+    pdf_bytes = build_quotation_pdf(doc, lang=lang, template_key=template_key,
+        logo=organization_logo(db, db.get(Organization, quote.supplier_org_id), max_width=48*mm, max_height=18*mm))
     safe_ref = ''.join(ch if ch.isalnum() or ch in {'-', '_'} else '_' for ch in str(doc.get('quotation_reference') or quote.id))
     filename = f'Quotation-{safe_ref}-{lang}.pdf'
     return StreamingResponse(

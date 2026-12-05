@@ -23,6 +23,7 @@ MATCH_FIELDS = {'city', 'required_qualifications'}
 ITEM_MATCH_FIELDS = {'material_id', 'main_category_id', 'subcategory_id', 'description',
                      'specifications', 'discipline', 'required_brand'}
 ITEM_QUOTE_FIELDS = ITEM_MATCH_FIELDS | {'unit', 'quantity'}
+ITEM_DISPLAY_FIELDS = ITEM_QUOTE_FIELDS | {'line_number'}
 
 
 class StageRevisionIn(BaseModel):
@@ -58,7 +59,7 @@ class DiscardedRevisionOut(BaseModel):
 
 def snapshot(db: Session, rfq: RFQ) -> dict:
     items = db.scalars(select(RFQItem).where(RFQItem.rfq_id == rfq.id, RFQItem.is_active.is_(True))
-                       .order_by(RFQItem.created_at, RFQItem.id)).all()
+                       .order_by(RFQItem.line_number, RFQItem.created_at, RFQItem.id)).all()
     return {'rfq': {field: record(rfq).get(field) for field in RFQ_FIELDS},
             'items': [record(item) for item in items]}
 
@@ -69,12 +70,13 @@ def difference(before: dict, after: dict) -> dict:
     old = {item['id']: item for item in before['items']}
     new = {item['id']: item for item in after['items']}
     modified = {item_id: {field: {'previous': old[item_id].get(field), 'new': new[item_id].get(field)}
-                          for field in ITEM_QUOTE_FIELDS if old[item_id].get(field) != new[item_id].get(field)}
+                          for field in ITEM_DISPLAY_FIELDS if old[item_id].get(field) != new[item_id].get(field)}
                 for item_id in old.keys() & new.keys()}
     modified = {item_id: fields for item_id, fields in modified.items() if fields}
     matching_items = list((old.keys() ^ new.keys()) |
                           {item_id for item_id, fields in modified.items() if ITEM_MATCH_FIELDS & fields.keys()})
-    quote_items = list((old.keys() ^ new.keys()) | set(modified))
+    quote_items = list((old.keys() ^ new.keys()) |
+                       {item_id for item_id, fields in modified.items() if ITEM_QUOTE_FIELDS & fields.keys()})
     return {'fields': changed, 'added_materials': [new[item_id] for item_id in new.keys() - old.keys()],
             'removed_materials': [old[item_id] for item_id in old.keys() - new.keys()],
             'modified_materials': modified, 'matching_changed': bool(MATCH_FIELDS & changed.keys() or matching_items),
@@ -140,7 +142,8 @@ def stage(rfq_id: str, payload: StageRevisionIn, user: User = Depends(current_us
     submitted = [line['id'] for line in lines if line.get('id')]
     if len(submitted) != len(set(submitted)) or any(item_id not in old_ids for item_id in submitted):
         raise HTTPException(422, 'An RFQ material ID does not belong to this RFQ')
-    for line in lines:
+    for position, line in enumerate(lines, 1):
+        line['line_number'] = position
         if not line.get('id'): line['id'] = str(uuid4())
     after = {'rfq': {field: payload.rfq.model_dump(mode='json').get(field) for field in RFQ_FIELDS},
              'items': [{**line, 'quantity': str(line['quantity'])} for line in lines]}

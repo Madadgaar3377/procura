@@ -69,7 +69,7 @@ def resolve_batch(db, org_ids, rfq_id, template='rfq_invitation') -> dict[str, d
     legacy_evals = supplier_evaluations(db, rfq, legacy_orgs) if (legacy_orgs and rfq) else {}
 
     all_items = db.scalars(
-        select(RFQItem).where(RFQItem.rfq_id == rfq_id, RFQItem.is_active.is_(True)).order_by(RFQItem.created_at, RFQItem.id)
+        select(RFQItem).where(RFQItem.rfq_id == rfq_id, RFQItem.is_active.is_(True)).order_by(RFQItem.line_number, RFQItem.created_at, RFQItem.id)
     ).all()
 
     contacts_by_org: dict[str, list[Contact]] = {oid: [] for oid in unique_orgs}

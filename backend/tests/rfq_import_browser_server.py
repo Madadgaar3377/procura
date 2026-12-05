@@ -64,7 +64,7 @@ def main():
     @app.get('/api/v1/organizations')
     def organizations():return [{'id':'org','name':'QA Buyer Organization','is_active':True,'is_buyer':True,'is_supplier':False,'city':'Riyadh','verified_status':'verified'}]
     @app.get('/api/v1/auth/workspace')
-    def workspace():return {'role':'buyer','org_id':'org','destination':'/app/buyer/dashboard','needs_onboarding':False,'workspaces':[]}
+    def workspace():return {'role':'buyer','org_id':'org','destination':'/app/buyer/dashboard','needs_onboarding':False,'workspaces':[{'role':'buyer','org_id':'org','org_name':'QA Buyer Organization'}]}
     @app.get('/test/counts')
     def counts():
         with sessions() as db:return {**{model.__tablename__:db.scalar(select(func.count()).select_from(model)) for model in (Material,RFQ,RFQItem,Invitation,Outbox,Notification,ImportBatch)},'gemini_requests':GeminiSimulator.requests}
@@ -77,9 +77,12 @@ def main():
     patches.setattr(matching.httpx,'Client',lambda **kwargs:original_client(transport=Transport(),**kwargs))
     patches.setattr(matching,'get_settings',lambda:SimpleNamespace(gemini_api_key=SecretStr('synthetic-browser-key'),gemini_model='simulated-model',gemini_timeout_seconds=2))
     stopped=threading.Event()
+    from app.notification_worker import process_batch
     def worker():
         while not stopped.wait(.1):
             with sessions() as db:imp.process_rfq_import_jobs(db)
+            # Publication queues supplier matching for the dedicated matching lane.
+            with sessions() as db:process_batch(db,lane='matching')
     worker_thread=threading.Thread(target=worker,daemon=True);worker_thread.start()
     try:uvicorn.run(application,host='127.0.0.1',port=18142,log_level='warning',lifespan='off')
     finally:

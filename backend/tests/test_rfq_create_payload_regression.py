@@ -67,6 +67,59 @@ def test_form_blank_values_create_rfq_with_201(env):
     assert listed.status_code == 200 and body['rfq']['id'] in {r['id'] for r in listed.json()}
 
 
+def test_repeated_rfq_lines_remain_independent_through_edit_and_export(env):
+    from io import BytesIO
+    from openpyxl import load_workbook
+    e = env; seed_disciplines(e)
+    repeated = [
+        line(description='Ductile iron pipe for waste water', specifications='DN 600 / PN 16', quantity='474', discipline='Civil'),
+        line(description='Ductile iron pipe for waste water', specifications='DN 900 / PN 16', quantity='4117', discipline='Civil'),
+        line(description='Ductile iron pipe for waste water', specifications='DN 900 / PN 16', quantity='4117', discipline='Civil'),
+    ]
+    created = e.client.post('/api/v1/rfqs', json=rfq(repeated))
+    assert created.status_code == 201, created.text
+    rfq_id = created.json()['rfq']['id']
+    initial = created.json()['items']
+    assert len({item['id'] for item in initial}) == 3
+    assert [item['line_number'] for item in initial] == [1, 2, 3]
+    assert [item['quantity'] for item in initial] == ['474.000', '4117.000', '4117.000']
+    updated = e.client.put(f'/api/v1/rfqs/{rfq_id}', json=rfq([
+        {**item, 'id': initial[index]['id']} for index, item in enumerate(repeated)
+    ]))
+    assert updated.status_code == 200, updated.text
+    assert {item['id'] for item in updated.json()['items']} == {item['id'] for item in initial}
+    assert [item['line_number'] for item in updated.json()['items']] == [1, 2, 3]
+    exported = e.client.get(f'/api/v1/rfqs/{rfq_id}/export.xlsx')
+    assert exported.status_code == 200, exported.text
+    sheet = load_workbook(BytesIO(exported.content)).active
+    all_rows = list(sheet.iter_rows(values_only=True))
+    header = next(row for row in all_rows if row[0] == 'Line')
+    column = {name: index for index, name in enumerate(header)}
+    rows = [row for row in all_rows if row[column['Description']] == 'Ductile iron pipe for waste water']
+    assert len(rows) == 3
+    assert [row[column['Quantity']] for row in rows] == [474, 4117, 4117]
+    assert [row[column['Specification']] for row in rows] == ['DN 600 / PN 16', 'DN 900 / PN 16', 'DN 900 / PN 16']
+    assert all(row[column['Discipline']] == 'Civil' for row in rows)
+    from app.modules.taxonomy.router import list_units
+    with e.db() as db:
+        units = list_units(db)
+    assert all(unit['id'] and unit['code'] for unit in units)
+
+
+def test_same_material_master_product_can_be_requested_twice(env):
+    e = env; seed_disciplines(e)
+    lines = [line(material_id='cable-1', main_category_id='el', subcategory_id='el-sub',
+        description='XLPE Cable 4x16mm', specifications='Drum length 500m', unit='M', quantity='500'),
+        line(material_id='cable-1', main_category_id='el', subcategory_id='el-sub',
+        description='XLPE Cable 4x16mm', specifications='Drum length 1000m', unit='M', quantity='1000')]
+    created = e.client.post('/api/v1/rfqs', json=rfq(lines))
+    assert created.status_code == 201, created.text
+    items = created.json()['items']
+    assert len(items) == 2 and items[0]['id'] != items[1]['id']
+    assert [item['material_id'] for item in items] == ['cable-1', 'cable-1']
+    assert [item['specifications'] for item in items] == ['Drum length 500m', 'Drum length 1000m']
+
+
 def test_edit_draft_preserves_material_ids_and_saved_fields(env):
     e = env; seed_disciplines(e)
     created = e.client.post('/api/v1/rfqs', json=rfq([

@@ -452,11 +452,16 @@ def test_grouped_rfq_excel_and_pdf_exports_and_multiple_items_same_subcategory()
     assert 'spreadsheetml' in xlsx_resp.headers['content-type']
     wb = load_workbook(BytesIO(xlsx_resp.content))
     rows = [tuple(cell.value for cell in row) for row in wb.active.iter_rows()]
-    flat_col0 = [str(r[0] or '') for r in rows]
-    # Main Category: Mechanical appears ONCE for both pump items!
-    assert flat_col0.count('Main Category: Mechanical') == 1
-    assert flat_col0.count('Main Category: Plumbing & Water') == 1
-    assert any('Subcategory: Pumps' in v for v in flat_col0)
+    header = next(i for i, r in enumerate(rows) if r[0] == 'Line')
+    columns = list(rows[header])
+    assert columns[:7] == ['Line', 'Main Category', 'Subcategory', 'Description', 'Specification', 'Unit', 'Quantity']
+    lines = [dict(zip(columns, r)) for r in rows[header + 1:] if r[0] is not None]
+    # Grouped by category (both pump items together), one row per RFQ line, separate specs.
+    assert [l['Main Category'] for l in lines] == ['Mechanical', 'Mechanical', 'Plumbing & Water']
+    assert lines[0]['Subcategory'] == 'Pumps'
+    assert {(l['Description'], l['Specification']) for l in lines} == {
+        ('Booster Pump 5kW', '3-phase'), ('Submersible Sump Pump 3kW', 'Stainless'), ('Sand Media Water Filter DN80', 'PN16')}
+    assert all(l['Line ID'] for l in lines) and lines[0]['Quantity'] == 2
 
     # Buyer can export grouped PDF
     pdf_resp = client.get(f'/api/v1/rfqs/{rfq_id}/export.pdf')

@@ -37183,6 +37183,18 @@
             ],
             "title": "Material Id"
           },
+          "discipline": {
+            "type": "string",
+            "maxLength": 50,
+            "title": "Discipline",
+            "default": ""
+          },
+          "required_brand": {
+            "type": "string",
+            "maxLength": 150,
+            "title": "Required Brand",
+            "default": ""
+          },
           "accepted": {
             "type": "boolean",
             "title": "Accepted",
@@ -37257,6 +37269,11 @@
             ],
             "title": "Failure Reason"
           },
+          "legacy_template": {
+            "type": "boolean",
+            "title": "Legacy Template",
+            "default": false
+          },
           "headers": {
             "items": {
               "type": "string"
@@ -37301,7 +37318,7 @@
               "type": "string"
             },
             "type": "object",
-            "maxProperties": 8,
+            "maxProperties": 10,
             "title": "Column Mapping"
           }
         },
@@ -37407,14 +37424,51 @@
             "type": "string",
             "title": "Unit"
           },
+          "unit_original": {
+            "type": "string",
+            "title": "Unit Original",
+            "default": ""
+          },
           "quantity": {
             "type": "string",
             "title": "Quantity"
+          },
+          "discipline": {
+            "type": "string",
+            "title": "Discipline",
+            "default": ""
+          },
+          "required_brand": {
+            "type": "string",
+            "title": "Required Brand",
+            "default": ""
           },
           "group": {
             "type": "string",
             "title": "Group",
             "default": ""
+          },
+          "legacy_combined": {
+            "type": "boolean",
+            "title": "Legacy Combined",
+            "default": false
+          },
+          "suggested_split": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RFQImportSplit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
           },
           "attributes": {
             "additionalProperties": true,
@@ -37480,6 +37534,63 @@
           "status"
         ],
         "title": "RFQImportRow"
+      },
+      "RFQImportSplit": {
+        "properties": {
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "specifications": {
+            "type": "string",
+            "title": "Specifications"
+          },
+          "material_name": {
+            "type": "string",
+            "title": "Material Name"
+          },
+          "material_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Material Id"
+          },
+          "main_category_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Main Category Id"
+          },
+          "subcategory_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subcategory Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "description",
+          "specifications",
+          "material_name"
+        ],
+        "title": "RFQImportSplit",
+        "description": "A Description / Specification split offered only when an existing Material\nMaster name is the exact leading text of a legacy combined cell. Never auto-applied."
       },
       "RFQIn": {
         "properties": {
@@ -37598,6 +37709,17 @@
             "type": "string",
             "title": "Rfq Id"
           },
+          "line_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line Number"
+          },
           "material_id": {
             "anyOf": [
               {
@@ -37684,6 +37806,7 @@
         "type": "object",
         "required": [
           "rfq_id",
+          "line_number",
           "material_id",
           "main_category_id",
           "subcategory_id",
@@ -40419,6 +40542,10 @@
       },
       "UnitOptionOut": {
         "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
           "code": {
             "type": "string",
             "title": "Code"
@@ -40434,6 +40561,7 @@
         },
         "type": "object",
         "required": [
+          "id",
           "code",
           "name_en",
           "sort_order"

@@ -5,6 +5,7 @@ import { apiUrl } from '@/lib/api/client';
 import type { Schemas } from '@/lib/api/generated/schema';
 import { useLocale } from '@/lib/locale';
 import { Button } from '@/components/ui/button';
+import { useToast } from '@/features/shared/toast';
 import './grouped-rfq-materials.css';
 
 export type GroupableRfqItem = {
@@ -203,7 +204,7 @@ export function GroupedRfqMaterials<T extends GroupableRfqItem>({
                               {subGroup.items.map(({ item, originalIndex }) => (
                                 <tr key={item.id || item.key || originalIndex}>
                                   <td>{item.description}</td>
-                                  <td>{item.specifications || '—'}</td>
+                                  <td dir="auto" style={{ whiteSpace: 'pre-wrap' }}>{item.specifications || '—'}</td>
                                   <td>{item.unit}</td>
                                   <td>{item.quantity}</td>
                                 </tr>
@@ -226,6 +227,7 @@ export function GroupedRfqMaterials<T extends GroupableRfqItem>({
 
 export function RfqExportActions({ rfqId }: { rfqId: string }) {
   const { t, arabic } = useLocale();
+  const toast = useToast();
   const w = (en: string, ar: string) => (arabic ? ar : t(en));
   const [busy, setBusy] = useState<'pdf' | 'xlsx' | null>(null);
   const [error, setError] = useState('');
@@ -239,7 +241,8 @@ export function RfqExportActions({ rfqId }: { rfqId: string }) {
         credentials: 'include',
       });
       if (!response.ok) {
-        throw new Error(w('Could not export RFQ', 'تعذر تصدير طلب عرض الأسعار'));
+        const payload = await response.json().catch(() => null);
+        throw new Error(typeof payload?.detail === 'string' ? payload.detail : w('Could not export RFQ', 'تعذر تصدير طلب عرض الأسعار'));
       }
       const blob = await response.blob();
       const url = URL.createObjectURL(blob);
@@ -248,8 +251,10 @@ export function RfqExportActions({ rfqId }: { rfqId: string }) {
       anchor.download = `rfq-${rfqId}.${format}`;
       anchor.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast.success(w(format === 'pdf' ? 'PDF generated successfully.' : 'Excel exported successfully.', format === 'pdf' ? 'تم إنشاء ملف PDF بنجاح.' : 'تم تصدير ملف Excel بنجاح.'));
     } catch (err) {
-      setError(err instanceof Error ? err.message : w('Export failed', 'فشل التصدير'));
+      const message = err instanceof Error ? err.message : w('Export failed', 'فشل التصدير');
+      setError(message);toast.error(w('Export failed', 'فشل التصدير'), message);
     } finally {
       setBusy(null);
     }

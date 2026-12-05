@@ -18,6 +18,8 @@ dist/
 .eggs/
 tests/*
 !tests/test_client_named_matching.py
+!tests/test_document_branding_regression.py
+!tests/test_rfq_specification_workflow.py
 
 # Test, analysis and coverage output (tests themselves must be committed)
 .pytest_cache/
