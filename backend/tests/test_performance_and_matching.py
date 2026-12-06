@@ -121,18 +121,16 @@ class PerformanceAndMatchingTestCase(unittest.TestCase):
             res = match_and_invite(db, rfq)
             db.commit()
 
-            # sup-exact only: sup-cat has category capability but no product evidence for
-            # "Steel Pipe"; sup-wrong-city does not cover Riyadh.
-            self.assertEqual(res['eligible_suppliers'], 1)
-            self.assertEqual(res['new_invitations'], 1)
+            # Product evidence: sup-exact (Riyadh) and sup-city (serves Jeddah only: still a
+            # product match, ranked lower). sup-cat holds the category only: the line has
+            # product matches, so no category fallback is recorded for it.
+            self.assertEqual(res['eligible_suppliers'], 2)
+            self.assertEqual(res['new_invitations'], 2)
 
-            # Check matches: sup-exact should be ranked first with exact_materials in reasons
             matches = db.scalars(select(RFQMatch).where(RFQMatch.rfq_id == 'rfq-1').order_by(RFQMatch.score.desc())).all()
-            self.assertEqual(len(matches), 3)  # one eligible, one insufficient evidence, one location rejection
-            self.assertTrue(any(m.supplier_org_id=='sup-cat' and m.status=='insufficient_evidence' for m in matches))
-            self.assertEqual(matches[0].supplier_org_id, 'sup-exact')
-            self.assertTrue(any('exact_materials:1/1' in r for r in matches[0].reasons))
-            self.assertTrue(any(m.supplier_org_id=='sup-city' and m.status=='location_mismatch' for m in matches))
+            self.assertEqual([m.supplier_org_id for m in matches], ['sup-exact', 'sup-city'])
+            self.assertTrue(matches[0].score > matches[1].score)
+            self.assertTrue(any(r.startswith('exact_material_item:item-1') for r in matches[0].reasons))
 
     def test_automatic_quotation_workflow_idempotency(self):
         """Verify automatic preparation requires supplier approval and never duplicates."""

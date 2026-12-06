@@ -7,9 +7,11 @@ from sqlalchemy import String, case, cast, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import RFQ, Invitation, Member, Organization, Outbox, PriceBookItem, Quotation, RFQItem, RFQMatch, Capability, Category, Material, User
+from app.models import RFQ, Invitation, Member, Organization, Outbox, PriceBookItem, Quotation, RFQItem, RFQItemMatch, RFQMatch, Capability, Category, Material, User
 from app.modules.matching.service import INTERNAL_REASON_PREFIXES, MATCHED_STATUSES, match_and_invite, match_level
-from app.response_contracts import InvitationOut, InvitationSummary, MatchResults, MatchingDiagnosticOut, MatchingRerunOut
+from app.response_contracts import (FallbackInvitationOut, FallbackInvitationRequest, InvitationOut, InvitationSummary, MatchResults,
+    MatchingDiagnosticOut, MatchingRerunOut, RematchApplyRequest, RematchPreviewOut)
+from app.modules.matching import hierarchical
 from app.search import ListSearch
 from app.security import as_utc, audit, current_user, org_member
 from app.serializers import record
@@ -156,7 +158,9 @@ def admin_diagnostics(rfq_id:str,user:User=Depends(current_user),db:Session=Depe
     latest_job=job_rows[0] if job_rows else None
     latest_payload=(latest_job.payload or {}) if latest_job else {}
     buyer_org=db.get(Organization,rfq.buyer_org_id)
-    return {
+    plan=hierarchical.evaluate(db,rfq,diagnostics=True) if items else None
+    item_stages=hierarchical.item_report(plan) if plan else []
+    return {'item_stages':item_stages,'delivery_city_issue':plan.city_issue if plan else None,
         'rfq_id':rfq.id,'rfq_reference':rfq.reference,'buyer_org_id':rfq.buyer_org_id,
         'buyer_org_name':buyer_org.name if buyer_org else None,
         'matching_job_status':latest_job.status if latest_job else None,
@@ -243,12 +247,14 @@ def matching_stalled(job):
 
 
 def match_level_totals(db,rfq_id):
-    """Strongest evidence level per matched supplier, counted in SQL (no row transfer)."""
+    """Suppliers by strongest saved evidence, counted in SQL: product levels among product
+    matches, category levels among potential (fallback) suppliers."""
     text_reasons=cast(RFQMatch.reasons,String)
     def has(*markers):return or_(*[text_reasons.like(f'%"{m}%') for m in markers])
     level=case((has('exact_material_item:'),'exact'),(has('alias_item:','family_item:','ai_semantic_item:'),'product'),
                (has('exact_subcategory_item:'),'subcategory'),(has('main_category_item:'),'main'),else_='other')
-    rows=dict(db.execute(select(level,func.count()).where(RFQMatch.rfq_id==rfq_id,RFQMatch.status.in_(('eligible','partial'))).group_by(level)).all())
+    rows=dict(db.execute(select(level,func.count()).where(RFQMatch.rfq_id==rfq_id,
+        RFQMatch.status.in_((*MATCHED_STATUSES,hierarchical.POTENTIAL_STATUS))).group_by(level)).all())
     return {'exact_material_matches':rows.get('exact',0),'product_description_matches':rows.get('product',0),
             'subcategory_matches':rows.get('subcategory',0),'main_category_matches':rows.get('main',0)}
 
@@ -262,7 +268,8 @@ def _strength_sql():
     text_reasons=cast(RFQMatch.reasons,String)
     def has(*markers):return or_(*[text_reasons.like(f'%"{m}%') for m in markers])
     return case((has('exact_material_item:'),'exact'),(has('alias_item:','family_item:','ai_semantic_item:'),'product'),
-                (text_reasons.like('%"broad_only"%'),'broad'),else_='capability')
+                (text_reasons.like('%"broad_only"%'),'broad'),(has('exact_subcategory_item:'),'capability'),
+                (has('main_category_item:'),'broad'),else_='capability')
 
 
 def _supplier_filters(db,rfq,rfq_items,*,q,match_type,discipline,main_category_id,subcategory_id,location,brand,quotation):
@@ -274,7 +281,7 @@ def _supplier_filters(db,rfq,rfq_items,*,q,match_type,discipline,main_category_i
     if q and q.strip():
         conditions.append(Organization.name.ilike(_like(q),escape='\\'))
     if match_type:
-        conditions.append(and_(RFQMatch.status.in_(MATCHED_STATUSES),_strength_sql()==match_type))
+        conditions.append(and_(RFQMatch.status.in_((*MATCHED_STATUSES,hierarchical.POTENTIAL_STATUS)),_strength_sql()==match_type))
     text_reasons=cast(RFQMatch.reasons,String)
     def taxonomy(main_ids:set[str],sub_ids:set[str]):
         # A line counts when this supplier covers it ("item:<id>") and the line, or the
@@ -327,7 +334,7 @@ def _filter_options(rfq_items,taxonomy_names)->dict:
 
 
 @router.get('/rfqs/{rfq_id}/results',response_model=MatchResults)
-def results(rfq_id:str,limit:int=Query(25,ge=1,le=100),offset:int=Query(0,ge=0),view:str=Query('filtered',pattern='^(filtered|total)$'),
+def results(rfq_id:str,limit:int=Query(10,ge=1,le=100),offset:int=Query(0,ge=0),view:str=Query('product',pattern='^(filtered|product|potential|total)$'),
             q:str|None=Query(None,max_length=120),match_type:str|None=Query(None,pattern='^(exact|product|capability|broad)$'),
             discipline:str|None=Query(None,max_length=120),main_category_id:str|None=Query(None,max_length=64),
             subcategory_id:str|None=Query(None,max_length=64),location:str|None=Query(None,max_length=100),
@@ -340,11 +347,14 @@ def results(rfq_id:str,limit:int=Query(25,ge=1,le=100),offset:int=Query(0,ge=0),
     org_member(db,user,rfq.buyer_org_id,{'owner','manager','buyer'})
     rfq_items=db.scalars(select(RFQItem).where(RFQItem.rfq_id==rfq.id,RFQItem.is_active.is_(True))).all()
     items={item.id:item.description for item in rfq_items}
-    # Filtered view shows final eligible supplier organizations; Total view includes
-    # broad category, location, and brand candidates evaluated for this RFQ.
-    candidate_statuses=(*MATCHED_STATUSES,'insufficient_evidence','location_mismatch','location_unconfirmed','coverage_unknown','brand_mismatch')
+    # Product view: suppliers with product evidence (stage 1). Potential view: category
+    # fallback suppliers (product availability not confirmed). Total: both. Pagination
+    # controls display only; matching eligibility never depends on the page size.
+    view='product' if view=='filtered' else view
+    potential_statuses=(hierarchical.POTENTIAL_STATUS,)
+    candidate_statuses=(*MATCHED_STATUSES,*potential_statuses)
     org_filter=(Organization.is_supplier.is_(True),Organization.is_active.is_(True),Organization.verified_status.not_in({'rejected','suspended'}))
-    visible=RFQMatch.status.in_(candidate_statuses if view=='total' else MATCHED_STATUSES)
+    visible=RFQMatch.status.in_({'product':MATCHED_STATUSES,'potential':potential_statuses,'total':candidate_statuses}[view])
     display_filters=_supplier_filters(db,rfq,rfq_items,q=q,match_type=match_type,discipline=discipline,
         main_category_id=main_category_id,subcategory_id=subcategory_id,location=location,brand=brand,quotation=quotation)
     ordering={
@@ -352,6 +362,10 @@ def results(rfq_id:str,limit:int=Query(25,ge=1,le=100),offset:int=Query(0,ge=0),
         'name_desc':(Organization.name.desc(),Organization.id),
         'score':(RFQMatch.score.desc(),Organization.name,Organization.id),
     }.get(sort,(case((RFQMatch.status=='eligible',0),(RFQMatch.status=='partial',1),else_=2),RFQMatch.score.desc(),Organization.name,Organization.id))
+    if sort=='relevance':
+        # Suppliers covering more RFQ lines first, then evidence strength.
+        covered_lines=select(func.count()).where(RFQItemMatch.rfq_id==rfq.id,RFQItemMatch.supplier_org_id==RFQMatch.supplier_org_id).scalar_subquery()
+        ordering=(case((RFQMatch.status.in_(MATCHED_STATUSES),0),else_=1),covered_lines.desc(),RFQMatch.score.desc(),Organization.name,Organization.id)
     page_where=(RFQMatch.rfq_id==rfq.id,visible,*org_filter,*display_filters)
     match_rows=db.execute(select(RFQMatch,Organization).join(Organization,Organization.id==RFQMatch.supplier_org_id)
         .where(*page_where).order_by(*ordering).limit(limit).offset(offset)).all()
@@ -399,6 +413,25 @@ def results(rfq_id:str,limit:int=Query(25,ge=1,le=100),offset:int=Query(0,ge=0),
             priced=set(db.scalars(select(PriceBookItem.org_id).where(PriceBookItem.org_id.in_(supplier_ids),
                 PriceBookItem.active.is_(True),or_(*conditions)).distinct()).all())
     items_by_id={item.id:item for item in rfq_items}
+    item_matches:dict[str,list]={}
+    if supplier_ids:
+        detail_rows=db.scalars(select(RFQItemMatch).where(RFQItemMatch.rfq_id==rfq.id,RFQItemMatch.supplier_org_id.in_(supplier_ids))).all()
+        detail_cats={row.category_id for row in detail_rows if row.category_id}-set(taxonomy_names)
+        if detail_cats:taxonomy_names.update(dict(db.execute(select(Category.id,Category.name_en).where(Category.id.in_(detail_cats))).all()))
+        for row in sorted(detail_rows,key=lambda r:(items_by_id[r.rfq_item_id].line_number or 0) if r.rfq_item_id in items_by_id else 0):
+            item=items_by_id.get(row.rfq_item_id)
+            if not item:continue
+            signals=row.signals or {}
+            item_matches.setdefault(row.supplier_org_id,[]).append({'item_id':item.id,'line_number':item.line_number,
+                'rfq_description':item.description,'match_type':row.match_type,'match_label':hierarchical.MATCH_LABELS[row.match_type],
+                'supplier_product':row.evidence_text if row.match_type in hierarchical.PRODUCT_TYPES else '',
+                'evidence_source':hierarchical.SOURCE_LABELS.get(row.evidence_source,row.evidence_source),
+                'category':' '.join((taxonomy_names.get(row.category_id) or taxonomy_names.get(item.subcategory_id) or taxonomy_names.get(item.main_category_id) or '').split()) or None,
+                'coverage':row.coverage,'location':signals.get('location'),'brand':signals.get('brand'),
+                'brand_requested':signals.get('brand_requested'),'related_product':signals.get('related_product') or signals.get('category_list_mentions'),
+                'availability_confirmed':row.match_type in hierarchical.PRODUCT_TYPES,
+                'unconfirmed_terms':signals.get('unconfirmed_terms') or None})
+            if row.evidence_source=='price_book':priced.add(row.supplier_org_id)  # matched on its own saved price list
     invitation_rows=db.execute(select(Invitation,Organization.name,Quotation.status).join(Organization,Organization.id==Invitation.supplier_org_id).outerjoin(Quotation,Quotation.invitation_id==Invitation.id).where(Invitation.rfq_id==rfq.id,Invitation.status!='cancelled').order_by(Invitation.created_at.desc(),Invitation.id).limit(inv_limit).offset(inv_offset)).all()
     channel_status=invitation_channel_status(db,rfq.id,set(supplier_ids)|{i.supplier_org_id for i,_,_ in invitation_rows})
     for match,org in match_rows:
@@ -408,12 +441,12 @@ def results(rfq_id:str,limit:int=Query(25,ge=1,le=100),offset:int=Query(0,ge=0),
         invitation_status,quotation_status=invitation_by_supplier.get(org.id,(None,None))
         # Internal markers remain persisted for legacy consumers, never display them.
         display_reasons=[reason for reason in (match.reasons or []) if not reason.startswith(INTERNAL_REASON_PREFIXES)]
-        levels=match_level(match.reasons) if match.status in {'eligible','partial'} else []
+        levels=match_level(match.reasons) if match.status in {'eligible','partial',hierarchical.POTENTIAL_STATUS} else []
         broad='broad_only' in (match.reasons or [])
         strength=None
         if levels:
             strength=('exact' if 'exact material' in levels else 'product' if {'product alias','product family'}&set(levels)
-                      else 'broad' if broad else 'capability')
+                      else 'broad' if broad or ('main category' in levels and 'subcategory' not in levels) else 'capability')
         matched_items=[]
         for item_id in covered:
             item=items_by_id.get(item_id)
@@ -438,18 +471,25 @@ def results(rfq_id:str,limit:int=Query(25,ge=1,le=100),offset:int=Query(0,ge=0),
             'match_levels':levels,'brand_requirement_status':('saved product data — quotation confirmation required'
                 if any(reason.startswith('Brand requirement matches approved saved product data:') for reason in display_reasons)
                 else 'unverified — confirm requested brands in quotation'),
-            'service_coverage_status':('unknown' if 'delivery coverage unconfirmed' in (match.reasons or []) else 'covered') if match.status in {'eligible','partial'} else ('not covered' if match.status=='location_mismatch' else 'unknown'),
+            # From the saved per-line location signal (location ranks, it never rejects).
+            'service_coverage_status':_coverage_status(item_matches.get(org.id,[])),
             'invitation_review_required':historical_review,
             'invitation_status':invitation_status,'quotation_status':quotation_status,
             # Actual delivery outcome per channel; a recorded invitation is not a delivery.
             'email_status':channel_status.get((org.id,'email'),{}).get('status') if invitation_status else None,
             'sms_status':channel_status.get((org.id,'sms'),{}).get('status') if invitation_status else None,
-            'profile_url':f'/suppliers/{org.id}' if directory_visible else None})
+            'profile_url':f'/suppliers/{org.id}' if directory_visible else None,
+            'match_group':'product' if match.status in MATCHED_STATUSES else 'potential' if match.status==hierarchical.POTENTIAL_STATUS else None,
+            'item_matches':item_matches.get(org.id,[]),
+            'availability_note':hierarchical.FALLBACK_NOTICE if match.status==hierarchical.POTENTIAL_STATUS else None})
     latest_job=db.scalar(select(Outbox).where(Outbox.event=='rfq.published',Outbox.payload['rfq_id'].as_string()==rfq.id).order_by(Outbox.created_at.desc(),Outbox.id.desc()).limit(1))
     job_status=latest_job.status if latest_job else None
     status_counts={status:int(count) for status,count in db.execute(select(RFQMatch.status,func.count()).where(RFQMatch.rfq_id==rfq.id).group_by(RFQMatch.status)).all()}
     matched=status_counts.get('eligible',0)+status_counts.get('partial',0)
+    potential=int(db.scalar(select(func.count()).select_from(RFQMatch).join(Organization,Organization.id==RFQMatch.supplier_org_id)
+        .where(RFQMatch.rfq_id==rfq.id,RFQMatch.status.in_(potential_statuses),*org_filter)) or 0)
     evaluated=sum(status_counts.values())
+    item_summaries=_item_summaries(db,rfq,rfq_items,taxonomy_names)
     total_candidates=int(db.scalar(select(func.count()).select_from(RFQMatch).join(Organization,Organization.id==RFQMatch.supplier_org_id).where(RFQMatch.rfq_id==rfq.id,RFQMatch.status.in_(candidate_statuses),*org_filter)) or 0)
     invited=int(db.scalar(select(func.count()).select_from(Invitation).where(Invitation.rfq_id==rfq.id,Invitation.status!='cancelled')) or 0)
     level_counts=match_level_totals(db,rfq.id)
@@ -513,35 +553,17 @@ def results(rfq_id:str,limit:int=Query(25,ge=1,le=100),offset:int=Query(0,ge=0),
         failure_detail=f' ({latest_job.last_error[:160]})' if latest_job and latest_job.last_error else ''
         explanation=f'Supplier matching failed{failure_detail}. Existing matches and invitations are retained; an administrator can retry the job.'
     elif matched:
-        explanation=f'{matched} supplier(s) have product evidence for at least one RFQ item and meet the delivery and brand requirements; technical compliance is confirmed in their quotations.'
-    elif status_counts.get('location_mismatch'):
-        explanation=f"{status_counts['location_mismatch']} supplier(s) match the requested category but do not cover delivery city {rfq.city}."
-    elif status_counts.get('pending_approval'):
-        explanation=f"{status_counts['pending_approval']} supplier(s) have a matching category pending approval."
-    elif status_counts.get('inactive'):
-        explanation=f"{status_counts['inactive']} supplier(s) have matching capabilities but are inactive or not marked as suppliers."
-    elif status_counts.get('rejected') or status_counts.get('suspended'):
-        excluded_count = status_counts.get('rejected', 0) + status_counts.get('suspended', 0)
-        explanation=f"{excluded_count} supplier(s) have matching capabilities but are rejected or suspended."
-    elif status_counts.get('unverified'):
-        explanation=f"{status_counts['unverified']} historical supplier result(s) require matching refresh; company verification is not required for RFQ invitations."
-    elif status_counts.get('ineligible'):
-        explanation=f"{status_counts['ineligible']} supplier(s) have matching capabilities but do not meet other RFQ eligibility requirements."
+        explanation=f'{matched} supplier(s) list at least one requested product in their own product data; technical compliance is confirmed in their quotations.'
+    elif potential:
+        explanation=(f'No supplier lists the requested products in its own product data. {potential} supplier(s) hold a relevant '
+                     f'category and are shown under Potential Suppliers. {hierarchical.FALLBACK_NOTICE}')
     elif progress in {'matching_queued','matching_in_progress'}:
         explanation='Supplier matching is queued or processing. Results will refresh automatically.'
-    elif evaluated:
-        explanation='No evaluated supplier currently satisfies the RFQ eligibility requirements.'
     elif progress=='no_eligible_suppliers':
-        explanation='No active supplier has an approved capability for the selected category and subcategory.'
-    if not matched and progress not in {'draft','matching_queued','matching_in_progress'}:
-        # Zero results state the real cause and how each line is classified.
-        lines='; '.join(f"{item.description} — {' / '.join(filter(None,(taxonomy_names.get(item.main_category_id),taxonomy_names.get(item.subcategory_id)))) or 'unclassified'}"
-                        for item in rfq_items[:5])
-        common=Counter(reason for reasons in db.scalars(select(RFQMatch.reasons).where(RFQMatch.rfq_id==rfq.id,
-                        RFQMatch.status.not_in({'eligible','partial'})).limit(200)) for reason in (reasons or [])
-                       if not reason.startswith(INTERNAL_REASON_PREFIXES) and reason!='Category eligibility does not confirm technical compliance').most_common(1)
-        explanation=' '.join(filter(None,(explanation,f'RFQ lines: {lines}.' if lines else None,
-                                          f'Most common exclusion: {common[0][0]}' if common else None)))
+        explanation='No supplier lists the requested products and no supplier holds their categories.'
+    if not matched and progress not in {'draft','matching_queued','matching_in_progress'} and item_summaries:
+        explanation=' '.join(filter(None,(explanation,'; '.join(f"Line {row['line_number'] or index+1}: {row['explanation']}"
+                                                                  for index,row in enumerate(item_summaries[:5])))))
     matching_status=('failed' if progress=='matching_failed' else 'completed' if progress in {'invitations_available','matches_available','no_eligible_suppliers','closed'} else 'processing' if progress=='matching_in_progress' else 'queued')
     # Structured cause for clients; the text is the buyer explanation chosen above.
     failure_code=(None if progress!='matching_failed' else 'no_matching_job' if latest_job is None
@@ -567,6 +589,9 @@ def results(rfq_id:str,limit:int=Query(25,ge=1,le=100),offset:int=Query(0,ge=0),
             'reminders_enabled':reminders_open,'reminders_disabled_code':reminder_code,
             'reminders_disabled_reason':reminder_message,
             'pending_invitation_ids':[row['id'] for row in rows if row['reminder_eligible']],
+            'product_matches':matched,'potential_suppliers':potential,'total_results':matched+potential,'view':view,
+            'item_summaries':item_summaries,
+            'delivery_city_issue':hierarchical.delivery_city_issue(rfq.city,rfq.title,[item.description for item in rfq_items]),
             'matched_suppliers':matched,'total_candidates':total_candidates,'invited_suppliers':invited,'pending_suppliers':pending_total,
             'suppliers_evaluated':(int((latest_job.payload or {}).get('evaluated_suppliers') or 0)
                                    if latest_job and job_status in {'pending','retry','processing'} else evaluated),
@@ -574,6 +599,87 @@ def results(rfq_id:str,limit:int=Query(25,ge=1,le=100),offset:int=Query(0,ge=0),
             # Candidate and exclusion counts are admin diagnostics, not buyer results.
             'excluded_suppliers':0,'excluded_by_status':{},
             'explanation':explanation,'deliveries':deliveries,'reminder_available_at':available.isoformat() if available else None,'limit':limit,'offset':offset}
+
+
+def _coverage_status(lines:list[dict])->str:
+    locations={line.get('location') for line in lines}
+    return 'covered' if 'covered' in locations else 'not covered' if locations&{'not_covered','country_conflict'} else 'unknown'
+
+
+def _item_summaries(db,rfq,rfq_items,taxonomy_names)->list[dict]:
+    """Per line stage and counts from saved rfq_item_matches (no matching re-run)."""
+    counts:dict[str,Counter]={}
+    for item_id,match_type,count in db.execute(select(RFQItemMatch.rfq_item_id,RFQItemMatch.match_type,func.count())
+            .where(RFQItemMatch.rfq_id==rfq.id).group_by(RFQItemMatch.rfq_item_id,RFQItemMatch.match_type)).all():
+        counts.setdefault(item_id,Counter())[match_type]=int(count)
+    out=[]
+    name=lambda cid:' '.join((taxonomy_names.get(cid) or '').split())  # noqa: E731
+    for item in sorted(rfq_items,key=lambda i:(i.line_number or 0,i.id)):
+        c=counts.get(item.id,Counter())
+        exact,fuzzy=c[hierarchical.EXACT],c[hierarchical.FUZZY]
+        sub,main=c[hierarchical.SUB],c[hierarchical.MAIN]
+        if exact or fuzzy:
+            stage,text_=('product',f'{exact+fuzzy} supplier(s) list this product ({exact} exact, {fuzzy} fuzzy). Category fallback not used.')
+        elif sub:
+            stage,text_=('subcategory',f'No supplier lists this product. {sub} supplier(s) hold the subcategory {name(item.subcategory_id) or ""}. {hierarchical.FALLBACK_NOTICE}')
+        elif main:
+            stage,text_=('main_category',f'No supplier lists this product or holds its subcategory. {main} supplier(s) hold the main category {name(item.main_category_id) or ""}. {hierarchical.FALLBACK_NOTICE}')
+        else:
+            stage='no_match'
+            text_=('No supplier lists this product in its own product data'
+                   +(' and no eligible supplier holds its category.' if (item.subcategory_id or item.main_category_id)
+                     else '; the line has no category, so no category fallback was possible.'))
+        out.append({'item_id':item.id,'line_number':item.line_number,'description':item.description,'stage':stage,
+                    'exact_product_matches':exact,'fuzzy_product_matches':fuzzy,'fallback_suppliers':sub+main,'explanation':' '.join(text_.split())})
+    return out
+
+
+@router.post('/rfqs/{rfq_id}/potential-invitations',response_model=FallbackInvitationOut)
+def invite_potential_suppliers(rfq_id:str,payload:FallbackInvitationRequest,user:User=Depends(current_user),db:Session=Depends(get_db)):
+    """Buyer-approved invitations for category fallback suppliers (never sent automatically).
+
+    The supplier is asked to confirm product availability; no automatic quotation is prepared.
+    """
+    rfq=db.scalar(select(RFQ).where(RFQ.id==rfq_id).with_for_update())
+    if not rfq:raise HTTPException(404,'RFQ not found')
+    org_member(db,user,rfq.buyer_org_id,{'owner','manager','buyer'})
+    if rfq.status not in {'published','collecting_quotes'} or as_utc(rfq.response_deadline)<=datetime.now(UTC):
+        raise HTTPException(409,'RFQ is not open for invitations')
+    result=hierarchical.invite_fallback_suppliers(db,rfq,list(dict.fromkeys(payload.supplier_org_ids)),user)
+    db.commit()
+    return {'rfq_id':rfq.id,'invited':result['invited'],'skipped':result['skipped'],'availability_confirmation_required':True}
+
+
+@router.get('/admin/rfqs/{rfq_id}/rematch-preview',response_model=RematchPreviewOut)
+def admin_rematch_preview(rfq_id:str,user:User=Depends(current_user),db:Session=Depends(get_db)):
+    """Dry run of the current matching rules against saved results. Writes nothing."""
+    if not user.is_admin:raise HTTPException(403,'Admin required')
+    rfq=db.get(RFQ,rfq_id)
+    if not rfq:raise HTTPException(404,'RFQ not found')
+    result=hierarchical.preview(db,rfq)
+    db.rollback()
+    return result
+
+
+@router.post('/admin/rfqs/{rfq_id}/rematch-apply',response_model=RematchPreviewOut)
+def admin_rematch_apply(rfq_id:str,payload:RematchApplyRequest,user:User=Depends(current_user),db:Session=Depends(get_db)):
+    """Apply the current matching rules to an existing RFQ after an explicit confirmation.
+
+    Quotations, invitations and notification records are never deleted. Unless
+    ``send_invitations`` is set, no invitation is created, cancelled or notified.
+    """
+    if not user.is_admin:raise HTTPException(403,'Admin required')
+    rfq=db.scalar(select(RFQ).where(RFQ.id==rfq_id).with_for_update())
+    if not rfq:raise HTTPException(404,'RFQ not found')
+    if payload.confirm_reference.strip()!=rfq.reference:raise HTTPException(409,'Confirmation does not match the RFQ reference')
+    if rfq.status not in {'published','collecting_quotes'}:raise HTTPException(409,'RFQ is not open for matching')
+    before=hierarchical.preview(db,rfq)
+    summary=match_and_invite(db,rfq,actor=user,invite=payload.send_invitations)
+    audit(db,user,'rfq.match_repair_applied',rfq.buyer_org_id,rfq.id,send_invitations=payload.send_invitations,
+          previous=before['previous'],proposed={k:v for k,v in before['proposed'].items() if isinstance(v,(int,float,str,dict))},
+          new_invitations=summary.get('new_invitations',0))
+    db.commit()
+    return {**before,'applied':True,'invitations_sent':summary.get('new_invitations',0)}
 
 
 # Best outcome first: a delivered message outranks a failed duplicate for the same channel.

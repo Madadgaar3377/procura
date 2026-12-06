@@ -7,7 +7,8 @@ supplier communications are sent.
 
 Strict rule: an "RGB Flood Light" line is met only by RGB flood-light product evidence.
 Ordinary daylight floodlights, switches, other lighting and category capability alone
-are retained for admin review and never shown, counted or invited.
+are never product matches or invited. Delivery location ranks suppliers and is shown;
+it never rejects a supplier with product evidence (three-stage matching, 2026-12).
 """
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -22,7 +23,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.database import Base, get_db
 from app.models import (Capability, Category, ImportedSupplierTrade, Invitation, Material, Member, Organization,
-                        Outbox, PriceBookItem, Quotation, RFQ, RFQItem, RFQMatch, User)
+                        Outbox, PriceBookItem, Quotation, RFQ, RFQItem, RFQItemMatch, RFQMatch, User)
 from app.modules.matching.router import router as matching_router
 from app.modules.matching.service import match_and_invite
 from app.modules.rfqs.material_matching import _LOCAL_CACHE, classify_material_description
@@ -147,21 +148,23 @@ def test_product_family_beats_misfiled_subcategory_and_blanket_capabilities(inci
         db.commit()
         statuses = _statuses(db)
         eligible = {key for key, status in statuses.items() if status in {'eligible', 'partial'}}
-        # RGB flood-light product evidence only (Material Master link or own product wording).
-        assert eligible == {'rgb-riyadh', 'rgb-multi', 'text-only'}, statuses
+        # RGB flood-light product evidence only (Material Master link, price list or own product wording).
+        assert eligible == {'rgb-riyadh', 'rgb-multi', 'rgb-blank', 'rgb-jeddah', 'text-only'}, statuses
         # Ordinary daylight floodlights, other lighting, switches and category capability
-        # alone (including the misfiled Second Fix and blanket imports) are not matches.
-        for supplier in ('flood-riyadh', 'flood-multi', 'flood-blank', 'emergency-only', 'declared-third',
-                         'declared-second', 'blanket-electrical'):
-            assert statuses[supplier] == 'insufficient_evidence', (supplier, statuses[supplier])
-        assert statuses['flood-jeddah'] == 'location_mismatch' and statuses['rgb-jeddah'] == 'location_mismatch'
-        # RGB product, but service area undeclared and office outside Riyadh.
-        assert statuses['rgb-blank'] == 'location_unconfirmed'
-        assert statuses['suspended-flood'] == 'suspended'
+        # alone (including the misfiled Second Fix and blanket imports) are not matches; the
+        # line has product matches, so no category fallback is recorded for it.
+        for supplier in ('flood-riyadh', 'flood-multi', 'flood-blank', 'flood-jeddah', 'emergency-only', 'declared-third',
+                         'declared-second', 'blanket-electrical', 'suspended-flood'):
+            assert supplier not in statuses, (supplier, statuses[supplier])
+        # Location is a ranking signal: other-city and undeclared coverage are flagged, not rejected.
+        lines = {row.supplier_org_id: row for row in db.scalars(select(RFQItemMatch).where(RFQItemMatch.rfq_id == 'granada'))}
+        assert lines['rgb-jeddah'].signals['location'] == 'not_covered' and lines['rgb-blank'].signals['location'] == 'unknown'
+        assert lines['rgb-riyadh'].rank_score > lines['rgb-jeddah'].rank_score
+        assert lines['rgb-riyadh'].evidence_text == 'RGB LED Floodlight DMX 100W'
         invited = set(db.scalars(select(Invitation.supplier_org_id).where(Invitation.rfq_id == 'granada')))
-        assert invited == eligible and result['new_invitations'] == 3
+        assert invited == eligible and result['new_invitations'] == 5
         reasons = db.scalar(select(RFQMatch.reasons).where(RFQMatch.supplier_org_id == 'rgb-riyadh'))
-        assert 'family_item:rgb' in reasons and 'taxonomy:rgb=elec/third' in reasons
+        assert 'family_item:rgb' in reasons and 'taxonomy:rgb=elec/second' in reasons
         assert 'Product evidence does not confirm technical compliance; confirm in the quotation' in reasons
         assert any(r.startswith(('family_item:rgb', 'alias_item:rgb')) for r in
                    db.scalar(select(RFQMatch.reasons).where(RFQMatch.supplier_org_id == 'text-only')))
@@ -171,12 +174,13 @@ def test_product_family_beats_misfiled_subcategory_and_blanket_capabilities(inci
     response = client.get('/api/v1/matching/rfqs/granada/results')
     assert response.status_code == 200, response.text
     data = response.json()
-    assert data['matched_suppliers'] == 3 and data['matching_status'] in {'completed', 'queued'}
+    assert data['matched_suppliers'] == 5 and data['matching_status'] in {'completed', 'queued'}
     rows = {row['supplier_org_id']: row for row in data['matches']}
     assert set(rows) == eligible
     top = rows['rgb-riyadh']
     assert top['match_strength'] == 'product' and top['matched_item_count'] == 1
-    assert top['matched_items'][0]['main_category'] == 'Electrical' and top['matched_items'][0]['subcategory'] == 'Third Fix'
+    assert top['matched_items'][0]['main_category'] == 'Electrical'
+    assert rows['rgb-jeddah']['service_coverage_status'] == 'not covered'
     assert top['saved_price_available'] is True and rows['rgb-multi']['saved_price_available'] is False
     assert rows['rgb-multi']['service_coverage_status'] == 'covered'
     assert not any(r.startswith(('item:', 'taxonomy:', 'family_item:')) for row in data['matches'] for r in row['reasons'])
@@ -223,16 +227,17 @@ def test_admin_diagnostics_explain_classification_conflict_and_exclusions(incide
     # Daylight floodlights are not RGB floodlights: not product candidates for this line.
     assert set(item['product_candidates']) == {'RGB LED Floodlight DMX 100W'}
     assert item['level_counts'].get('product family', 0) >= 2
-    assert data['product_matches'] == 3 and data['invitations_created'] == 3
-    excluded = {row['supplier_org_id']: row for row in data['excluded_suppliers']}
-    assert "supplier serves 'Jeddah'" in excluded['rgb-jeddah']['reasons'][0]
-    assert excluded['suspended-flood']['status'] == 'suspended'
-    assert excluded['flood-riyadh']['status'] == 'insufficient_evidence'
+    assert data['product_matches'] == 5 and data['invitations_created'] == 5
+    # Suppliers without RGB flood-light evidence are not candidates for this line at all.
+    assert data['excluded_suppliers'] == []
     funnel = data['funnel']
-    assert funnel['final_eligible_suppliers'] == 3 and funnel['fuzzy_product_matches'] == 3
-    assert funnel['insufficient_product_evidence'] == 7 and funnel['location_exclusions'] == 3
-    assert funnel['initial_candidates'] >= funnel['main_category_qualified'] >= funnel['subcategory_qualified']
-    assert funnel['invitations_active'] == 3
+    assert funnel['final_eligible_suppliers'] == 5 and funnel['fuzzy_product_matches'] == 5
+    assert funnel['location_exclusions'] == 0 and funnel['invitations_active'] == 5
+    # Per line: stage, normalised search wording and the fallback candidates that were not used.
+    stage = data['item_stages'][0]
+    assert stage['stage_label'] == 'product' and stage['normalized_search_description'] == 'rgb floodlight'
+    assert stage['fuzzy_product_matches'] == 5 and stage['subcategory_candidates'] > 0
+    assert 'Category fallback was not used' in stage['explanation']
 
 
 @pytest.mark.parametrize('description', ['RGB Flood Light', 'RGB Floodlight', 'LED RGB Flood Light',
@@ -268,11 +273,16 @@ def test_multi_item_rfq_groups_lines_per_supplier_and_category_only_is_not_match
         assert 'item:rgb' not in blanket_reasons and 'coverage:1/3' in blanket_reasons
         # One supplier, its own qualifying line only.
         assert db.scalar(select(Invitation.matched_item_ids).where(Invitation.supplier_org_id == 'rgb-riyadh')) == ['rgb']
-        # A root-category capability for a specific description is not a match or invitation.
-        assert statuses['root-only'] == 'insufficient_evidence'
+        # A root-category capability for a specific description is a potential supplier (main
+        # category fallback for that line), never a product match or an automatic invitation.
+        assert statuses['root-only'] == 'potential'
+        assert 'misc' in {row.rfq_item_id for row in db.scalars(select(RFQItemMatch).where(
+            RFQItemMatch.supplier_org_id == 'root-only', RFQItemMatch.match_type == 'main_category'))}
         assert db.scalar(select(Invitation.id).where(Invitation.supplier_org_id == 'root-only')) is None
     rows = {row['supplier_org_id']: row for row in client.get('/api/v1/matching/rfqs/granada/results?limit=50').json()['matches']}
-    assert 'root-only' not in rows and rows['blanket-electrical']['matched_item_count'] == 1
+    assert 'root-only' not in rows and rows['blanket-electrical']['matched_item_count'] == 1   # product view
+    potential = client.get('/api/v1/matching/rfqs/granada/results?view=potential&limit=50').json()['matches']
+    assert 'root-only' in {row['supplier_org_id'] for row in potential}
 
 
 def test_notification_failure_does_not_block_matching_results(incident, monkeypatch):
@@ -289,7 +299,7 @@ def test_notification_failure_does_not_block_matching_results(incident, monkeypa
         failed = db.scalars(select(Outbox.status).where(Outbox.event == 'rfq.invitation')).all()
         assert failed and set(failed) <= {'retry', 'failed'}
     results = client.get('/api/v1/matching/rfqs/granada/results')
-    assert results.status_code == 200 and results.json()['matched_suppliers'] == 3
+    assert results.status_code == 200 and results.json()['matched_suppliers'] == 5
     status = client.get('/api/v1/matching/rfqs/granada/notifications-status')
     assert status.status_code == 200 and status.json()['rfq_id'] == 'granada'
 
@@ -321,12 +331,12 @@ def test_thousands_of_blanket_imports_and_daylight_floodlights_are_never_matched
         result = match_and_invite(db, db.get(RFQ, 'granada'), bounded=True, limit=100)
         elapsed = time.perf_counter() - started
         db.commit()
-        # 200 RGB product suppliers + 3 fixture suppliers. 3,000 blanket imports and 100
-        # daylight flood-light suppliers are evaluated but none is a match.
-        assert result['eligible_suppliers'] == 203
-        bulk = db.scalars(select(RFQMatch.status).where(RFQMatch.supplier_org_id.like('bulk-%'))).all()
-        assert len(bulk) == 3000 and set(bulk) == {'insufficient_evidence'}
-        assert set(db.scalars(select(RFQMatch.status).where(RFQMatch.supplier_org_id.like('daylight-%')))) == {'insufficient_evidence'}
+        # 200 RGB product suppliers + 5 fixture suppliers. 3,000 blanket imports and 100
+        # daylight flood-light suppliers have no RGB evidence: not matched, not even recorded
+        # (the line has product matches, so no category fallback runs).
+        assert result['eligible_suppliers'] == 205
+        assert db.scalar(select(func.count()).select_from(RFQMatch).where(RFQMatch.supplier_org_id.like('bulk-%'))) == 0
+        assert db.scalar(select(func.count()).select_from(RFQMatch).where(RFQMatch.supplier_org_id.like('daylight-%'))) == 0
         # Never invited, so no email/SMS goes to them.
         assert db.scalar(select(func.count()).select_from(Invitation).where(Invitation.supplier_org_id.like('bulk-%'))) == 0
         assert db.scalar(select(func.count()).select_from(Invitation).where(Invitation.supplier_org_id.like('daylight-%'))) == 0

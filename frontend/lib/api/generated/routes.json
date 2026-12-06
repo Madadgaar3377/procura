@@ -645,6 +645,15 @@
   "matching/rfqs/{rfq_id}/results": [
     "GET"
   ],
+  "matching/rfqs/{rfq_id}/potential-invitations": [
+    "POST"
+  ],
+  "matching/admin/rfqs/{rfq_id}/rematch-preview": [
+    "GET"
+  ],
+  "matching/admin/rfqs/{rfq_id}/rematch-apply": [
+    "POST"
+  ],
   "matching/rfqs/{rfq_id}/quotations-summary": [
     "GET"
   ],

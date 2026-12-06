@@ -235,6 +235,14 @@ class Settings(BaseSettings):
     # A queued/continuing matching job that has not progressed for this long is reported
     # as failed (worker stopped). It stays queued and resumes when a worker runs.
     matching_stalled_after_seconds: int = Field(default=180, ge=60, le=86400)
+    # Product description matching (calibrated 2026-12-05 against the imported supplier data).
+    # Share of the RFQ line's product words a supplier product description must cover.
+    matching_fuzzy_min_coverage: float = Field(default=0.75, ge=0.5, le=1.0)
+    # Similarity at which two words are treated as the same word (spelling variants).
+    matching_fuzzy_word_ratio: float = Field(default=0.84, ge=0.7, le=1.0)
+    # An imported product list repeated verbatim for more suppliers than this is a
+    # category template (copied from the Material Master), not supplier product evidence.
+    matching_shared_list_max_suppliers: int = Field(default=10, ge=1, le=1_000_000)
     gemini_api_key: SecretStr = SecretStr('')
     gemini_model: str = Field(default='gemini-2.5-flash',pattern=r'^[a-zA-Z0-9.-]+$')
     gemini_enabled: bool = Field(default=True, validation_alias=AliasChoices('gemini_enabled', 'GEMINI_ENABLED'))

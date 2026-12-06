@@ -1,11 +1,11 @@
 """Strict, complete matching for the four-material Granada/3D International RFQ.
 
 Isolated SQLite fixtures mirroring the production taxonomy. Every genuinely eligible
-supplier is returned (no artificial limit), and only those: a supplier qualifies for a
-line with product evidence (linked Material Master product, price list or its own
-product wording). Category capability alone qualifies only a line that names no
-specific product ("Pipe" under Pipes). Category-only, blanket-import and main-category
-candidates are retained for admin diagnostics, never shown, counted or invited.
+supplier is returned (no artificial limit), and only those: a supplier is a product
+match for a line with product evidence (linked Material Master product, price list or
+its own product wording). A line without any product evidence ("Pipe" here) falls back
+to subcategory, then main-category capability holders: potential suppliers, shown
+separately and never invited automatically (three-stage matching, 2026-12).
 """
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -20,7 +20,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.database import Base, get_db
 from app.models import (Capability, Category, ImportedSupplierTrade, Invitation, Material, Member, Organization,
-                        Outbox, RFQ, RFQItem, RFQMatch, User)
+                        Outbox, RFQ, RFQItem, RFQItemMatch, RFQMatch, User)
 from app.modules.matching.router import router as matching_router
 from app.modules.matching.service import match_and_invite, run_matching_job
 from app.security import current_user
@@ -146,35 +146,34 @@ def test_four_material_rfq_matches_every_eligible_supplier(env):
         db.commit()
         found = statuses(db)
         matched = {k for k, v in found.items() if v in {'eligible', 'partial'}}
-        # Product evidence, or category capability for the line that names no product.
-        assert matched == {'exact-fittings', 'imp-pipes', 'text-plugs'}, found
-        assert result['eligible_suppliers'] == 3
-        # Category capability only for a specific product: retained for review, not matched.
-        for supplier in ('imp-fittings', 'imp-consumable', 'imp-wiring', 'blanket-mech', 'main-elec'):
-            assert found[supplier] == 'insufficient_evidence', (supplier, found[supplier])
-        assert reasons(db, 'imp-consumable')[0].startswith('Category capability only (subcategory)')
-        assert reasons(db, 'main-elec')[0].startswith('Category capability only (main category)')
-        # Unrelated suppliers are never matched solely by discipline.
-        assert found.get('valves-only') in {None, 'ineligible', 'insufficient_evidence'} and 'civil-only' not in found
-        assert found['suspended-fittings'] == 'suspended'
-        # "Plug Mi": the supplier's linked Material Master product in the line's subcategory.
-        assert 'family_item:i-plug' in reasons(db, 'exact-fittings')
-        assert not any(r.startswith('exact_material_item:') for r in reasons(db, 'exact-fittings'))
-        # "Pipe" restates its subcategory: the Pipes capability is the most specific evidence.
+        # Product evidence only.
+        assert matched == {'exact-fittings', 'text-plugs'}, found
+        assert result['eligible_suppliers'] == 2
+        # "Pipe" has no product evidence: Pipes capability holders are potential suppliers.
+        assert found['imp-pipes'] == 'potential' and found['blanket-mech'] == 'potential'
         assert 'exact_subcategory_item:i-pipe' in reasons(db, 'imp-pipes')
+        # Lines with product matches never expand to category holders; unrelated suppliers never appear.
+        for supplier in ('imp-fittings', 'imp-consumable', 'imp-wiring', 'main-elec', 'valves-only', 'civil-only',
+                         'suspended-fittings'):
+            assert supplier not in found, (supplier, found.get(supplier))
+        # "Plug Mi": the supplier's linked Material Master product "Plug MI 1/2 inch".
+        assert 'exact_material_item:i-plug' in reasons(db, 'exact-fittings')
         assert {'item:i-3way', 'item:i-female'} <= set(reasons(db, 'text-plugs'))
-        assert any(r.startswith(('family_item:i-female', 'alias_item:i-female')) for r in reasons(db, 'text-plugs'))
-        assert 'delivery location not specified; city coverage not used' in reasons(db, 'imp-pipes')
-        # One invitation per qualifying supplier, scoped to its qualifying lines.
+        # "3way Female Plug" is met by the 3-way adaptor (fuzzy), "Female Plug" by "Female plugs 13A" (exact).
+        assert 'family_item:i-3way' in reasons(db, 'text-plugs') and 'exact_material_item:i-female' in reasons(db, 'text-plugs')
+        lines = {(row.rfq_item_id, row.supplier_org_id): row for row in db.scalars(select(RFQItemMatch).where(RFQItemMatch.rfq_id == 'rfq4'))}
+        assert lines[('i-3way', 'text-plugs')].evidence_text == '3-way female plug adaptor'
+        assert lines[('i-pipe', 'imp-pipes')].signals['location'] == 'not_specified'
+        # One invitation per product-match supplier, scoped to its product lines.
         assert invited(db) == matched
         assert db.scalar(select(Invitation.matched_item_ids).where(Invitation.supplier_org_id == 'text-plugs')) == ['i-3way', 'i-female']
-        assert db.scalar(select(func.count()).select_from(Outbox).where(Outbox.event == 'rfq.invitation')) == 3
+        assert db.scalar(select(func.count()).select_from(Outbox).where(Outbox.event == 'rfq.invitation')) == 2
 
     data = client.get('/api/v1/matching/rfqs/rfq4/results').json()
-    assert data['matched_suppliers'] == 3 and data['invited_suppliers'] == 3
-    assert data['subcategory_matches'] == 1 and data['main_category_matches'] == 0
-    assert data['exact_material_matches'] == 0 and data['product_description_matches'] == 2
-    # The buyer sees final eligible suppliers only.
+    assert data['matched_suppliers'] == 2 and data['invited_suppliers'] == 2
+    assert data['product_matches'] == 2 and data['potential_suppliers'] == 2 and data['total_results'] == 4
+    assert data['subcategory_matches'] == 2 and data['main_category_matches'] == 0
+    # The default view shows product matches only.
     assert {row['supplier_org_id'] for row in data['matches']} == matched
     assert data['excluded_suppliers'] == 0 and data['excluded_by_status'] == {}
 
@@ -191,8 +190,9 @@ def test_exact_material_id_match_is_exact(env):
         match_and_invite(db, db.get(RFQ, 'rfq-exact'))
         db.commit()
         assert 'exact_material_item:e1' in reasons(db, 'exact-fittings', 'rfq-exact')
-        # Subcategory membership is not evidence for a specific Material Master product.
-        assert statuses(db, 'rfq-exact')['imp-fittings'] == 'insufficient_evidence'
+        # Subcategory membership is not evidence for a specific Material Master product, and a
+        # line with a product match never falls back to category holders.
+        assert 'imp-fittings' not in statuses(db, 'rfq-exact')
 
 
 def test_category_wide_material_links_are_not_exact_evidence(env):
@@ -215,11 +215,12 @@ def test_category_wide_material_links_are_not_exact_evidence(env):
         db.commit()
         found = statuses(db, 'rfq-wide')
         assert found['exact-fittings'] == 'eligible'
-        assert found['every-fitting'] == 'insufficient_evidence'
+        assert found.get('every-fitting') not in {'eligible', 'partial'}
         assert 'every-fitting' not in invited(db, 'rfq-wide')
 
 
 def test_delivery_city_and_multiple_service_cities(env):
+    """Location ranks and explains; it never rejects (the RFQ has no mandatory delivery rule)."""
     sessions, _, _ = env
     with sessions() as db:
         org(db, 'multi-city', city='Dammam'); cap(db, 'multi-city', 'pipes', city='Jeddah, Riyadh')
@@ -230,16 +231,17 @@ def test_delivery_city_and_multiple_service_cities(env):
         db.commit()
         match_and_invite(db, db.get(RFQ, 'rfq4'))
         db.commit()
-        found = statuses(db)
+        rows = {row.supplier_org_id: row for row in db.scalars(select(RFQItemMatch).where(RFQItemMatch.rfq_item_id == 'i-pipe'))}
+        location = {key: row.signals['location'] for key, row in rows.items()}
         # Service coverage decides, whatever the registered office city.
-        assert found['multi-city'] in {'eligible', 'partial'} and found['nationwide'] in {'eligible', 'partial'}
-        assert found['jeddah-only'] == 'location_mismatch'
-        # Coverage not declared and office elsewhere: unconfirmed, not matched or invited.
-        assert found['undeclared'] == 'location_unconfirmed'
-        assert 'undeclared' not in invited(db)
-        # Coverage not declared but the supplier's own office is in the delivery city.
-        assert found['imp-pipes'] in {'eligible', 'partial'}
-        assert any('office is in Riyadh' in r for r in reasons(db, 'imp-pipes'))
+        assert location['multi-city'] == 'covered' and location['nationwide'] == 'covered'
+        assert location['jeddah-only'] == 'not_covered'
+        # Coverage not declared and office elsewhere: unknown. Office in the delivery city: covered.
+        assert location['undeclared'] == 'unknown' and location['imp-pipes'] == 'covered'
+        assert rows['multi-city'].rank_score > rows['undeclared'].rank_score > rows['jeddah-only'].rank_score
+        # All are subcategory fallback (potential) suppliers, so none is invited automatically.
+        assert {statuses(db)[key] for key in rows} == {'potential'}
+        assert not invited(db) & set(rows)
 
 
 def test_optional_and_mandatory_brands(env):
@@ -247,14 +249,17 @@ def test_optional_and_mandatory_brands(env):
     with sessions() as db:
         org(db, 'abb-dealer'); cap(db, 'abb-dealer', 'consumable', brands=['ABB'], trade_keywords='Female plug; 3 way female plug')
         org(db, 'no-brand-data'); cap(db, 'no-brand-data', 'consumable', trade_keywords='Female plug; 3 way female plug')
+        org(db, 'other-brand'); cap(db, 'other-brand', 'consumable', brands=['Legrand'], trade_keywords='Female plug; 3 way female plug')
         db.get(RFQItem, 'i-female').specifications = 'Brand: ABB'
         db.commit()
         match_and_invite(db, db.get(RFQ, 'rfq4'))
         db.commit()
         # Optional brand: nobody excluded; unknown brand data is never claimed as compliant.
         assert statuses(db)['no-brand-data'] in {'eligible', 'partial'}
+        assert statuses(db)['other-brand'] in {'eligible', 'partial'}
         assert any(r.startswith('Brand compliance is unverified') for r in reasons(db, 'no-brand-data'))
         assert any(r.startswith('Brand requirement matches') for r in reasons(db, 'abb-dealer'))
+        assert 'other-brand' in invited(db)
 
         db.get(RFQItem, 'i-female').specifications = 'Brand: ABB only'
         db.get(RFQItem, 'i-3way').specifications = 'Brand: ABB only'
@@ -263,11 +268,15 @@ def test_optional_and_mandatory_brands(env):
         db.commit()
         found = statuses(db)
         assert found['abb-dealer'] in {'eligible', 'partial'}
-        assert found['no-brand-data'] == 'brand_mismatch' and 'no-brand-data' not in invited(db)
+        # Missing brand data is not a conflict: still matched, brand to be confirmed in the quotation.
+        assert found['no-brand-data'] in {'eligible', 'partial'}
+        assert any(r.startswith('Brand compliance is unverified') for r in reasons(db, 'no-brand-data'))
+        # A supplier listing only other brands conflicts with a mandatory brand.
+        assert found['other-brand'] == 'brand_mismatch' and 'other-brand' not in invited(db)
         # Its earlier (optional-brand) invitation was never delivered: superseded, record kept.
-        superseded = db.scalar(select(Invitation).where(Invitation.supplier_org_id == 'no-brand-data'))
-        assert superseded.status == 'cancelled' and superseded.cancellation_reason.startswith('Mandatory brand')
-        assert 'Mandatory brand not confirmed' in reasons(db, 'no-brand-data')[0]
+        superseded = db.scalar(select(Invitation).where(Invitation.supplier_org_id == 'other-brand'))
+        assert superseded.status == 'cancelled'
+        assert 'Mandatory brand not confirmed' in reasons(db, 'other-brand')[0]
 
 
 @pytest.mark.parametrize('count', [100, 800])
@@ -279,16 +288,16 @@ def test_every_eligible_supplier_is_returned_and_paginated(env, count):
         result = match_and_invite(db, db.get(RFQ, 'rfq4'), bounded=True, limit=100)
         elapsed = time.perf_counter() - started
         db.commit()
-        assert result['eligible_suppliers'] == count + 3
+        assert result['eligible_suppliers'] == count + 2
         assert db.scalar(select(func.count()).select_from(Invitation).where(Invitation.supplier_org_id.like('bulk-%'))) == count
         assert elapsed < 60, elapsed
     first = client.get('/api/v1/matching/rfqs/rfq4/results?limit=25&offset=0').json()
-    assert first['matched_suppliers'] == count + 3 and len(first['matches']) == 25
+    assert first['matched_suppliers'] == count + 2 and len(first['matches']) == 25
     seen = set()
-    for offset in range(0, count + 3, 25):
+    for offset in range(0, count + 2, 25):
         page = client.get(f'/api/v1/matching/rfqs/rfq4/results?limit=25&offset={offset}').json()['matches']
         seen.update(row['supplier_org_id'] for row in page if row['status'] in {'eligible', 'partial'})
-    assert len(seen) == count + 3
+    assert len(seen) == count + 2
 
 
 def test_duplicate_matching_requests_are_idempotent(env):
@@ -303,25 +312,23 @@ def test_duplicate_matching_requests_are_idempotent(env):
         assert counts == [db.scalar(select(func.count()).select_from(model)) for model in (RFQMatch, Invitation, Outbox)]
 
 
-def test_interrupted_matching_resumes_from_cursor_without_duplicates(env):
+def test_interrupted_matching_job_is_reported_and_completes_without_duplicates(env):
+    """The engine evaluates an RFQ in one set-based pass; a stopped job is reported and rerun."""
     sessions, client, engine = env
     bulk_suppliers(sessions, 120)
     with sessions() as db:
-        job = Outbox(event='rfq.published', payload={'rfq_id': 'rfq4'}, dedupe_key='rfq-published:rfq4', status='pending')
+        job = Outbox(event='rfq.published', payload={'rfq_id': 'rfq4',
+                     'progressed_at': (datetime.now(UTC) - timedelta(hours=1)).isoformat()},
+                     dedupe_key='rfq-published:rfq4', status='pending')
         db.add(job)
         db.commit()
-        # First worker page, then the worker "dies" leaving only the cursor behind.
-        first = match_and_invite(db, db.get(RFQ, 'rfq4'), bounded=True, single_batch=True, limit=25)
-        assert first['next_cursor']
-        job = db.get(Outbox, job.id)
-        job.payload = {**job.payload, 'cursor': first['next_cursor'],
-                       'progressed_at': (datetime.now(UTC) - timedelta(hours=1)).isoformat()}
-        db.commit()
+        # One call evaluates every supplier: no cursor is left behind.
+        assert match_and_invite(db, db.get(RFQ, 'rfq4'), bounded=True, single_batch=True, limit=25)['next_cursor'] is None
+        db.rollback()   # the worker "dies" before committing
         job_id = job.id
     # A stopped worker is reported, never left "in progress" forever.
     stalled = client.get('/api/v1/matching/rfqs/rfq4/results').json()
     assert stalled['matching_status'] == 'failed' and 'resumes automatically' in stalled['explanation']
-    # Restarted worker continues from the cursor until no candidates remain.
     while True:
         with sessions() as db:
             if db.get(Outbox, job_id).status != 'pending':
@@ -332,4 +339,4 @@ def test_interrupted_matching_resumes_from_cursor_without_duplicates(env):
         assert db.scalar(select(func.count()).select_from(Invitation).where(Invitation.supplier_org_id.like('bulk-%'))) == 120
         assert db.scalar(select(func.count()).select_from(Invitation)) == len(invited(db))
     done = client.get('/api/v1/matching/rfqs/rfq4/results').json()
-    assert done['matching_status'] == 'completed' and done['matched_suppliers'] == 123
+    assert done['matching_status'] == 'completed' and done['matched_suppliers'] == 122

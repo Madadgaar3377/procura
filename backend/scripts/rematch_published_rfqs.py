@@ -205,6 +205,10 @@ def main():
                         help='Encrypt without verifying the server certificate (like the inspect_* scripts). '
                              'Only for a trusted network when verify-full fails in the local client library.')
     args = parser.parse_args()
+    if args.apply:
+        # Superseded: repairs must not create or resend invitations without explicit
+        # authorization. Use scripts/repair_rfq_matching.py (preview, then --apply --confirm).
+        parser.error('--apply is disabled; use scripts/repair_rfq_matching.py <RFQ-REF> --apply --confirm <RFQ-REF>')
     if args.correct_taxonomy and not args.apply:
         parser.error('--correct-taxonomy requires --apply')
     sessions = SessionLocal

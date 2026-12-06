@@ -83,6 +83,15 @@ PRODUCT_ALIASES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ('floodlight', ('flood lights', 'flood light', 'floodlights', 'flood lamps', 'flood lamp', 'كشافات', 'كشاف')),
     ('downlight', ('down lights', 'down light', 'downlights')),
     ('spotlight', ('spot lights', 'spot light', 'spotlights')),
+    # Network interface card wording used by buyers and supplier catalogues. Network
+    # switches, cables, racks, cabinets and routers are different products, never aliases.
+    ('nic', (
+        'network interface controllers', 'network interface controller', 'network interface cards',
+        'network interface card', 'network adapter cards', 'network adapter card', 'ethernet network adapters',
+        'ethernet network adapter', 'ethernet adapters', 'ethernet adapter', 'network adapters', 'network adapter',
+        'ethernet cards', 'ethernet card', 'network cards', 'network card', 'lan cards', 'lan card',
+        'nic cards', 'nic card', 'nics',
+    )),
 )
 PRODUCT_HEADS = frozenset(canonical for canonical, _ in PRODUCT_ALIASES)
 

@@ -8,6 +8,7 @@ from sqlalchemy import (
     CheckConstraint,
     Date,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -683,6 +684,35 @@ class RFQMatch(TimeID, Base):
     reasons: Mapped[list[str]] = mapped_column(JSON, default=list)
     status: Mapped[str] = mapped_column(String(30), default='eligible')
     rfq_revision: Mapped[int] = mapped_column(Integer, default=0, server_default='0')
+
+class RFQItemMatch(TimeID, Base):
+    """Per RFQ line evidence for one supplier: which stage matched and on what product record.
+
+    Derived data, rewritten once per matching run of an RFQ revision. ``match_type`` is
+    exact_product | fuzzy_product (stage 1, product evidence) or subcategory | main_category
+    (stages 2 and 3, category fallback; product availability not confirmed).
+    """
+    __tablename__ = 'rfq_item_matches'
+    __table_args__ = (
+        UniqueConstraint('rfq_id', 'rfq_item_id', 'supplier_org_id', name='uq_rfq_item_match'),
+        Index('ix_rfq_item_matches_rfq_supplier', 'rfq_id', 'supplier_org_id'),
+        Index('ix_rfq_item_matches_rfq_type', 'rfq_id', 'match_type'),
+    )
+    rfq_id: Mapped[str] = mapped_column(ForeignKey('rfqs.id', ondelete='CASCADE'))
+    rfq_item_id: Mapped[str] = mapped_column(ForeignKey('rfq_items.id', ondelete='CASCADE'))
+    supplier_org_id: Mapped[str] = mapped_column(ForeignKey('organizations.id', ondelete='CASCADE'))
+    rfq_revision: Mapped[int] = mapped_column(Integer, default=0, server_default='0')
+    stage: Mapped[int] = mapped_column(Integer)
+    match_type: Mapped[str] = mapped_column(String(20))
+    # supplier_product | price_book | capability_material | imported_product | company_profile | capability
+    evidence_source: Mapped[str] = mapped_column(String(30))
+    evidence_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    evidence_text: Mapped[str] = mapped_column(Text, default='', server_default='')
+    coverage: Mapped[float | None] = mapped_column(Float, nullable=True)
+    rank_score: Mapped[int] = mapped_column(Integer, default=0, server_default='0')
+    category_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    signals: Mapped[dict] = mapped_column(JSON, default=dict)
+
 
 class Invitation(TimeID, Base):
     __tablename__='rfq_invitations'

@@ -75,7 +75,8 @@ def test_publish_runs_bounded_match_without_waiting_for_outbox_worker():
             event=db.scalar(select(Outbox).where(Outbox.dedupe_key==f"rfq-published:{ids['rfq']}"))
             notice=db.scalar(select(Notification).where(Notification.event=='rfq.invitation'))
             assert match and match.status=='eligible'
-            assert any(reason.startswith('alias_item:') for reason in match.reasons)  # supplier product wording
+            # Supplier product wording is a stage-1 product match (exact or fuzzy marker).
+            assert any(reason.startswith(('exact_material_item:', 'family_item:')) for reason in match.reasons)
             assert invitation and invitation.status=='invited'
             assert event and event.status=='processed'
             assert notice
@@ -98,7 +99,8 @@ def test_buyer_filtered_and_total_matches_are_separate_persisted_views():
         total=client.get(f"/api/v1/matching/rfqs/{ids['rfq']}/results?view=total")
         assert filtered.status_code==total.status_code==200
         assert filtered.json()['matched_suppliers']<=total.json()['total_candidates']
-        assert total.json()['total_candidates']>=1 and filtered.json()['matched_suppliers']==0
+        # Delivery location is a supporting signal, not a rejection: the product match stays a product match.
+        assert total.json()['total_candidates']>=1 and filtered.json()['matched_suppliers']==1
         assert {row['id'] for row in filtered.json()['matches']}<= {row['id'] for row in total.json()['matches']}
     finally:engine.dispose()
 
@@ -187,24 +189,19 @@ def test_publication_continues_in_durable_batches_without_duplicate_invitations(
     finally:engine.dispose()
 
 
-def test_delivery_city_mismatch_is_reported_and_not_counted_as_match():
+def test_delivery_city_mismatch_is_a_flagged_signal_not_a_rejection():
+    """Location is a supporting signal: a supplier listing the product but serving another
+    city stays a product match, ranked lower and flagged for the buyer."""
     client,sessions,engine,ids=setup_matching_app('RAS')
     try:
         response=client.post(f"/api/v1/rfqs/{ids['rfq']}/publish")
         assert response.status_code==200,response.text
         assert response.json()['matching_status']=='queued'
         run_matching(sessions)
-        result=client.get(f"/api/v1/matching/rfqs/{ids['rfq']}/results")
-        assert result.status_code==200,result.text
-        data=result.json()
-        assert data['progress']=='no_eligible_suppliers'
-        # Excluded suppliers are admin diagnostics, never buyer results.
-        assert data['matched_suppliers']==0 and data['matches']==[] and data['excluded_suppliers']==0
-        with sessions() as db:
-            assert db.scalar(select(RFQMatch.status).where(RFQMatch.rfq_id==ids['rfq']))=='location_mismatch'
-        assert 'do not cover delivery city RAS' in data['explanation']
-        with sessions() as db:
-            assert db.scalar(select(Invitation.id).where(Invitation.rfq_id==ids['rfq'])) is None
+        data=client.get(f"/api/v1/matching/rfqs/{ids['rfq']}/results").json()
+        assert data['matched_suppliers']==1
+        line=data['matches'][0]['item_matches'][0]
+        assert line['location']=='not_covered' and line['availability_confirmed'] is True
     finally:engine.dispose()
 
 
@@ -284,7 +281,9 @@ def test_pending_inactive_and_mismatched_capabilities_have_distinct_outcomes():
         assert client.post(f"/api/v1/rfqs/{ids['rfq']}/publish").status_code==200
         run_matching(sessions)
         result=client.get(f"/api/v1/matching/rfqs/{ids['rfq']}/results").json()
-        assert result['matched_suppliers']==0 and result['progress']=='no_eligible_suppliers'
+        # Incorrect category mapping: the supplier's own product wording still matches the line.
+        assert result['matched_suppliers']==1
+        assert result['matches'][0]['item_matches'][0]['availability_confirmed'] is True
     finally:engine.dispose()
 
 

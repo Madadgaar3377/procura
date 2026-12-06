@@ -23,6 +23,10 @@ def published(sessions, contacts=('text-plugs', 'exact-fittings')):
     with sessions() as db:
         for key in contacts:
             db.get(Organization, key).business_email = f'Sales@{key}.example'
+        # imp-pipes lists its own pipe product (category capability alone is only a potential supplier).
+        from app.models import ImportedSupplierTrade
+        db.add(ImportedSupplierTrade(org_id='imp-pipes', import_batch_id='b1', raw_trade='GI Pipes', raw_products='',
+                                     raw_type='Mechanical', raw_location='Riyadh', mapping_status='mapped'))
         db.commit()
     client = buyer_app(sessions)
     rfq_id, outcome = create_and_publish(client)

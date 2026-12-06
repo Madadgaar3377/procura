@@ -20,11 +20,15 @@ const copy=compile(path.join(rfqsDir,'matching-copy.ts'),{});
 const fixture={matches:[
  {id:'m1',supplier_org_id:'s1',supplier_name:'Acme Materials',status:'eligible',verification_status:'verified',service_coverage_status:'covered',match_strength:'exact',match_levels:['exact material'],matched_categories:['Cables'],covered_items:['Copper cable'],matched_item_count:2,
   matched_items:[{item_id:'it1',description:'Copper cable 4mm',match_level:'exact material',discipline:'Electrical',main_category:'Electrical',subcategory:'Cables'},{item_id:'it2',description:'Cable tray',match_level:'product family',discipline:'Electrical',main_category:'Electrical',subcategory:'Trays'}],
+  item_matches:[{item_id:'it1',line_number:1,rfq_description:'Copper cable 4mm',match_type:'exact_product',match_label:'Exact Product Match',supplier_product:'Copper Cable 4 mm',evidence_source:'supplier product list',category:'Cables',location:'covered',brand:'not_requested',availability_confirmed:true},
+   {item_id:'it2',line_number:2,rfq_description:'Cable tray',match_type:'fuzzy_product',match_label:'Fuzzy Product Match',supplier_product:'Cable Trays',evidence_source:'supplier price list',category:'Trays',location:'covered',brand:'not_requested',availability_confirmed:true}],
   invitation_status:'accepted',quotation_status:'submitted',profile_url:'/suppliers/s1',saved_price_available:true,email_status:'delivered',sms_status:'accepted'},
- {id:'m2',supplier_org_id:'s2',supplier_name:'Category Supplier',status:'partial',verification_status:'verified',service_coverage_status:'covered',reasons:['Approved main category capability in Electrical'],matched_categories:['Electrical'],covered_items:['Not an exact product'],invitation_status:'invited'},
+ {id:'m2',supplier_org_id:'s2',supplier_name:'Category Supplier',status:'partial',verification_status:'verified',service_coverage_status:'covered',reasons:['Approved main category capability in Electrical'],matched_categories:['Electrical'],covered_items:['Not an exact product'],invitation_status:'invited',
+  item_matches:[{item_id:'it3',line_number:3,rfq_description:'Junction box',match_type:'fuzzy_product',match_label:'Fuzzy Product Match',supplier_product:'Junction Boxes',evidence_source:'supplier company profile',category:'Electrical',location:'unknown',brand:'not_requested',availability_confirmed:true}]},
  ],invitations:[{id:'i1',supplier_org_id:'s1',supplier_name:'Acme Materials',status:'accepted',quotation_status:'submitted',invited_at:'2026-11-01T10:00:00Z',created_at:'2026-11-01T10:00:00Z',email_status:'delivered',sms_status:'not_queued'},
  {id:'i2',supplier_org_id:'s2',supplier_name:'Category Supplier',status:'invited',reminder_eligible:true,invited_at:'2026-11-01T10:00:00Z',created_at:'2026-11-01T10:00:00Z',email_status:'accepted',sms_status:'failed'}],
- progress:'invitations_available',matching_status:'completed',matched_suppliers:94,total_candidates:130,invited_suppliers:2,invitation_total:2,quotations_received:1,suppliers_evaluated:600,pending_suppliers:1,page_total:94,
+ progress:'invitations_available',matching_status:'completed',matched_suppliers:94,total_candidates:130,product_matches:94,potential_suppliers:36,total_results:130,view:'product',
+ item_summaries:[{item_id:'it1',line_number:1,description:'Copper cable 4mm',stage:'product',exact_product_matches:60,fuzzy_product_matches:34,fallback_suppliers:0,explanation:'94 supplier(s) list this product (60 exact, 34 fuzzy). Category fallback not used.'}],invited_suppliers:2,invitation_total:2,quotations_received:1,suppliers_evaluated:600,pending_suppliers:1,page_total:94,
  filter_options:{disciplines:['Electrical'],main_categories:[{id:'c1',name:'Electrical'}],subcategories:[{id:'c2',name:'Cables',parent_id:'c1'}]}};
 const quotations={rfq_id:'r1',automatic_quotations:[{id:'q-auto-1',reference:'QT-AUTO01',supplier_org_id:'s1',supplier_name:'Acme Materials',status:'submitted',submission_source:'automatic',submitted_at:'2026-11-02T08:00:00Z',currency:'SAR',price_basis:'supply',covered_items:2,total_items:3,totals:{subtotal:'1000.00',vat:'150.00',total:'1150.00',currency:'SAR'}}],
  manual_quotations:[],preparing_automatic_count:0,preparing_manual_count:2,manual_pricing_required_count:1,total_submitted:1};
@@ -71,16 +75,16 @@ const tab=(tree,label)=>nodes(tree).find(node=>node.props.role==='tab'&&text(nod
 const markup=tree=>renderToStaticMarkup(tree);
 const results=(requests,fragment)=>requests.filter(route=>route?.startsWith('matching/')&&route.includes(fragment));
 
-test('default view: compact header, five tabs, filtered table only, 10 per page with accurate range',()=>{
+test('default view: product matches first, six tabs, database counts, 10 per page with accurate range',()=>{
  const v=view({id:'r1'}),tree=v.render(),html=markup(tree);
  assert.equal(nodes(tree).filter(node=>node.type==='h1').length,1);assert.match(html,/Matched suppliers/);
- assert.deepEqual(nodes(tree).filter(node=>node.props.role==='tab').map(text),['Filtered Suppliers','Total Matches','Invitations','Quotations','Notifications']);
- assert.equal(tab(tree,'Filtered Suppliers').props['aria-selected'],true);
- // Summary statistics use backend counts.
- const stats=nodes(tree).filter(node=>node.type==='dd').map(text);assert.deepEqual(stats,['130','94','2','1']);
+ assert.deepEqual(nodes(tree).filter(node=>node.props.role==='tab').map(text),['Product Matches','Potential Suppliers','Total Results','Invitations','Quotations','Notifications']);
+ assert.equal(tab(tree,'Product Matches').props['aria-selected'],true);
+ // Summary statistics use backend database counts.
+ const stats=nodes(tree).filter(node=>node.type==='dd').map(text);assert.deepEqual(stats,['94','36','130','2','1']);
  // Only the active tab is fetched and rendered.
  assert.ok(v.requests.includes('matching/rfqs/r1/results?limit=10&offset=0'));
- assert.equal(v.requests.filter(route=>route&&/quotations-summary|notifications|view=total|invitation_limit/.test(route)).length,0);
+ assert.equal(v.requests.filter(route=>route&&/quotations-summary|notifications|view=total|view=potential|invitation_limit/.test(route)).length,0);
  assert.equal(nodes(tree).filter(node=>node.type==='table').length,1);
  assert.match(html,/Showing 1–10 of 94 suppliers/);
  assert.doesNotMatch(html,/Not an exact product|item:private-uuid|Automatic quotations|Notification records/);
@@ -91,7 +95,7 @@ test('server-side pagination, page size, search, filters and sort; matching engi
  const v=view({id:'r1'});let tree=v.render();
  find(tree,'button','Next page').props.onClick();tree=v.render();
  assert.ok(v.requests.includes('matching/rfqs/r1/results?limit=10&offset=10'));
- const size=nodes(find(tree,'nav','Matched supplier pages')).find(node=>node.type==='select');
+ const size=nodes(find(tree,'nav','Product Matches pages')).find(node=>node.type==='select');
  assert.deepEqual(nodes(size).filter(node=>node.type==='option').map(node=>node.props.value),[10,20,50]);
  size.props.onChange({target:{value:'20'}});tree=v.render();
  assert.ok(v.requests.includes('matching/rfqs/r1/results?limit=20&offset=0'));
@@ -115,26 +119,39 @@ test('server-side pagination, page size, search, filters and sort; matching engi
 test('tabs fetch lazily and preserve each tab state when switching',()=>{
  const v=view({id:'r1'});let tree=v.render();
  find(tree,'button','Next page').props.onClick();tree=v.render();
- tab(tree,'Total Matches').props.onClick();tree=v.render();
+ tab(tree,'Potential Suppliers').props.onClick();tree=v.render();
+ assert.ok(v.requests.includes('matching/rfqs/r1/results?limit=10&offset=0&view=potential'));
+ tab(tree,'Total Results').props.onClick();tree=v.render();
  assert.ok(v.requests.includes('matching/rfqs/r1/results?limit=10&offset=0&view=total'));
  tab(tree,'Invitations').props.onClick();tree=v.render();
  assert.ok(v.requests.includes('matching/rfqs/r1/results?limit=1&offset=0&invitation_limit=10&invitation_offset=0'));
  assert.equal(nodes(tree).filter(node=>node.props.role==='tabpanel').length,1);
- tab(tree,'Filtered Suppliers').props.onClick();tree=v.render();
+ tab(tree,'Product Matches').props.onClick();tree=v.render();
  const before=v.requests.length;tree=v.render();
- assert.equal(v.requests.slice(before).filter(route=>route?.includes('/results?')).at(0),'matching/rfqs/r1/results?limit=10&offset=10','filtered page preserved');
- assert.ok(!v.requests.slice(before).some(route=>route&&/view=total|invitation_limit/.test(route)),'inactive tabs are not fetched');
+ assert.equal(v.requests.slice(before).filter(route=>route?.includes('/results?')).at(0),'matching/rfqs/r1/results?limit=10&offset=10','product page preserved');
+ assert.ok(!v.requests.slice(before).some(route=>route&&/view=total|view=potential|invitation_limit/.test(route)),'inactive tabs are not fetched');
+});
+
+test('potential suppliers: fallback notice and buyer-approved invitation only',async()=>{
+ const potential={...fixture,matches:[{id:'m9',supplier_org_id:'s9',supplier_name:'Category Holder',status:'potential',match_group:'potential',verification_status:'verified',
+  availability_note:'Relevant supplier category found. Requested product availability is not confirmed.',
+  item_matches:[{item_id:'it1',line_number:1,rfq_description:'Copper cable 4mm',match_type:'subcategory',match_label:'Subcategory Match',supplier_product:'',evidence_source:'approved category capability',category:'Cables',location:'unknown',brand:'not_requested',availability_confirmed:false}]}],page_total:1};
+ const v=view({id:'r1',data:potential});let tree=v.render();tab(tree,'Potential Suppliers').props.onClick();tree=v.render();let html=markup(tree);
+ assert.match(html,/Subcategory Match/);assert.match(html,/Relevant supplier category found. Requested product availability is not confirmed./);
+ assert.doesNotMatch(html,/data-strength="(exact|product)"/,'fallback rows are never labelled as product matches');
+ await find(tree,'button','Invite').props.onClick();
+ assert.equal(v.writes[0].route,'matching/rfqs/r1/potential-invitations');assert.deepEqual(JSON.parse(v.writes[0].body),{supplier_org_ids:['s9']});
 });
 
 test('supplier row is compact with expandable matching reasons, profile link and favorite',async()=>{
  const v=view({id:'r1'});let tree=v.render();
  const rows=nodes(tree).filter(node=>node.type==='tr'&&node.props['data-recommended']!==undefined);
  assert.equal(rows.length,2);
- let html=markup(tree);assert.match(html,/Exact material/);assert.match(html,/Copper cable 4mm/);assert.match(html,/\+1 more/);assert.match(html,/Riyadh/);
- assert.match(html,/Quotation received/);assert.match(html,/href="\/suppliers\/s1"/);
+ let html=markup(tree);assert.match(html,/Exact Product Match/);assert.match(html,/Copper cable 4mm/);assert.match(html,/Supplier product: Copper Cable 4 mm/);
+ assert.match(html,/Riyadh/);assert.match(html,/Cables/);assert.match(html,/href="\/suppliers\/s1"/);
  assert.doesNotMatch(html,/Why this supplier matched/);
  find(tree,'button','Matching details: Acme Materials').props.onClick();tree=v.render();html=markup(tree);
- assert.match(html,/Why this supplier matched/);assert.match(html,/Cable tray/);assert.match(html,/Same product family/);assert.match(html,/Saved price available/);
+ assert.match(html,/Why this supplier matched/);assert.match(html,/Cable tray/);assert.match(html,/Fuzzy Product Match/);assert.match(html,/Saved price available/);
  const stars=nodes(tree).filter(node=>node.type==='button'&&/^(Save as favorite|Remove from favorites):/.test(node.props['aria-label']||''));
  assert.equal(stars.length,2);await stars[0].props.onClick();tree=v.render();
  assert.equal(v.writes[0].method,'DELETE');assert.equal(v.writes[0].route,'organizations/buyer/favorites/s1');
@@ -201,7 +218,7 @@ test('statuses follow evidence; inconsistent results are flagged',()=>{
 
 test('Arabic uses translated labels, original supplier names and RTL; embedded view omits the selector',()=>{
  const html=markup(view({id:'r1',arabic:true}).render());
- assert.match(html,/dir="rtl"/);assert.ok(html.includes(copy.matchingArabic['Matched suppliers']));assert.ok(html.includes(copy.matchingArabic['Total Matches']));
+ assert.match(html,/dir="rtl"/);assert.ok(html.includes(copy.matchingArabic['Matched suppliers']));assert.ok(html.includes(copy.matchingArabic['Product Matches']));
  assert.match(html,/Acme Materials/);assert.doesNotMatch(html,/\?{3}/);
  const embedded=view({id:'r1',embedded:true}).render();const markupEmbedded=markup(embedded);
  assert.doesNotMatch(markupEmbedded,/matching-rfq|Find another RFQ/);assert.equal(nodes(embedded).filter(node=>node.type==='h1').length,0);
@@ -209,6 +226,8 @@ test('Arabic uses translated labels, original supplier names and RTL; embedded v
 
 test('model: query paths send only active filters and page ranges are exact',()=>{
  const query={...model.emptySupplierQuery(),q:' steel ',brand:'Hilti',offset:20,limit:10};
+ assert.equal(model.supplierResultsPath('r1','product',query),'matching/rfqs/r1/results?limit=10&offset=20&q=steel&brand=Hilti');
+ assert.equal(model.supplierResultsPath('r1','potential',query),'matching/rfqs/r1/results?limit=10&offset=20&view=potential&q=steel&brand=Hilti');
  assert.equal(model.supplierResultsPath('r1','total',query),'matching/rfqs/r1/results?limit=10&offset=20&view=total&q=steel&brand=Hilti');
  assert.equal(model.activeFilterCount(query),1);
  assert.deepEqual({...model.pageRange(0,10,94)},{from:1,to:10,total:94,page:1,pages:10});
@@ -220,9 +239,26 @@ test('model: query paths send only active filters and page ranges are exact',()=
 test('broad categories never become exact material evidence, and unsupported reason data stays hidden',()=>{
  assert.equal(model.matchEvidence(fixture.matches[1]),'category');
  assert.equal(model.matchEvidence({...fixture.matches[1],reasons:['item:uuid','coverage:100%'],match_levels:[]}),null);
- assert.equal(model.isRecommended({...fixture.matches[0],service_coverage_status:'not covered'}),false);
+ // Location is a supporting signal: a product match outside the stated service cities stays a product match.
+ assert.equal(model.isRecommended({...fixture.matches[0],service_coverage_status:'not covered'}),true);
+ assert.equal(model.isProductMatch({status:'potential'}),false);assert.equal(model.isPotential({status:'potential'}),true);
+ assert.equal(model.bestMatchType({item_matches:[{match_type:'subcategory'},{match_type:'fuzzy_product'}]}),'fuzzy_product');
+ assert.equal(model.toTab('filtered'),'product');
  assert.equal(model.eligibilityReason({status:'no_capability'}),'capability');
  assert.equal(model.eligibilityReason({status:'ineligible',reasons:['Missing required project qualifications.']}),'qualifications');
  assert.equal(model.eligibilityReason({status:'coverage_unknown'}),'coverage');
  assert.ok(model.isSubmitted('awarded'));assert.equal(model.isSubmitted('draft'),false);
+});
+
+test('invalid delivery city is flagged for correction and unconfirmed request words are shown',()=>{
+ const data=structuredClone(fixture);
+ data.delivery_city_issue='The delivery city repeats the RFQ title or a material description.';
+ data.matches[0].item_matches[0].unconfirmed_terms='anc';
+ const v=view({id:'r1',data});let tree=v.render();
+ let html=markup(tree);
+ assert.match(html,/Delivery city needs correction/);assert.match(html,/no supplier was rejected because of it/);
+ assert.match(html,/href="\/app\/buyer\/rfqs\/r1\?edit=1"/);
+ find(tree,'button','Matching details: Acme Materials').props.onClick();tree=v.render();html=markup(tree);
+ assert.match(html,/Not found in any supplier product data; confirm in the quotation: anc/);
+ assert.doesNotMatch(markup(view({id:'r1'}).render()),/Delivery city needs correction/);
 });

@@ -78,7 +78,7 @@ def persisted_eligibility(db, rfq, org_ids=None) -> dict[str, str | None]:
             reason = 'not_invited: no invitation recorded for this supplier'
         elif invitation.status == 'declined':
             reason = 'invitation_declined: supplier declined this invitation'
-        elif not match or match.status not in MATCHED_STATUSES:
+        elif not match or not (match.status in MATCHED_STATUSES or _approved_fallback(match)):
             # The matching job's own verdict, in the format it records ("status: reason").
             detail = next((r for r in (match.reasons if match else None) or [] if isinstance(r, str)), None)
             reason = (f"{match.status}: {detail}" if match and detail else
@@ -93,6 +93,12 @@ def persisted_eligibility(db, rfq, org_ids=None) -> dict[str, str | None]:
             reason = None
         result[oid] = reason
     return result
+
+
+def _approved_fallback(match) -> bool:
+    """A category fallback supplier the buyer explicitly chose to invite."""
+    from app.modules.matching.hierarchical import BUYER_APPROVED_FALLBACK, POTENTIAL_STATUS
+    return match.status == POTENTIAL_STATUS and BUYER_APPROVED_FALLBACK in (match.reasons or [])
 
 
 def eligible_orgs(db, rfq, org_ids=None):
@@ -112,7 +118,11 @@ def pending_invitations(db, rfq, invitation_ids=None):
     from app.modules.matching.service import MATCHED_STATUSES
 
     responded = select(Quotation.supplier_org_id).where(Quotation.rfq_id == rfq.id, Quotation.status != "draft")
-    matched = select(RFQMatch.supplier_org_id).where(RFQMatch.rfq_id == rfq.id, RFQMatch.status.in_(MATCHED_STATUSES))
+    from sqlalchemy import String, and_, cast, or_
+    from app.modules.matching.hierarchical import BUYER_APPROVED_FALLBACK, POTENTIAL_STATUS
+    matched = select(RFQMatch.supplier_org_id).where(RFQMatch.rfq_id == rfq.id, or_(
+        RFQMatch.status.in_(MATCHED_STATUSES),
+        and_(RFQMatch.status == POTENTIAL_STATUS, cast(RFQMatch.reasons, String).like(f'%"{BUYER_APPROVED_FALLBACK}"%'))))
     query = (select(Invitation).join(Organization, Organization.id == Invitation.supplier_org_id).where(
         Invitation.rfq_id == rfq.id, Invitation.status.in_({"invited", "accepted"}),
         Invitation.supplier_org_id.not_in(responded), Invitation.supplier_org_id.in_(matched),

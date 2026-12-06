@@ -34,6 +34,23 @@ type DiagnosticResponse = {
     classified: boolean;
     matched_supplier_count: number;
   }[];
+  // Three-stage outcome per RFQ line (read-only re-evaluation by the backend).
+  item_stages?: {
+    item_id: string;
+    line_number?: number | null;
+    description: string;
+    normalized_search_description: string;
+    stage_label: string;
+    final_results: number;
+    exact_product_matches?: number;
+    fuzzy_product_matches?: number;
+    category_template_mentions?: number;
+    technical_conflicts?: number;
+    subcategory_candidates?: number;
+    main_category_candidates?: number;
+    excluded?: Record<string, number>;
+    explanation: string;
+  }[];
   eligible_suppliers?: {
     supplier_org_id: string;
     supplier_name: string;
@@ -258,6 +275,42 @@ export function AdminMatchingDiagnostics({
                     {w('Delivery', 'التسليم')} ({status}): {count}
                   </span>
                 ))}
+              </div>
+            </div>
+          )}
+
+          {!!d.item_stages?.length && (
+            <div>
+              <h3>{w('Matching stage per RFQ item', 'مرحلة المطابقة لكل بند')}</h3>
+              <div className="table-wrap">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>{w('Description', 'الوصف')}</th>
+                      <th>{w('Normalized search', 'نص البحث الموحد')}</th>
+                      <th>{w('Stage', 'المرحلة')}</th>
+                      <th>{w('Exact / fuzzy product', 'منتج تام / تقريبي')}</th>
+                      <th>{w('Category list only', 'قائمة الفئة فقط')}</th>
+                      <th>{w('Subcategory / main candidates', 'مرشحو الفئة الفرعية / الرئيسية')}</th>
+                      <th>{w('Excluded', 'مستبعد')}</th>
+                      <th>{w('Final results', 'النتائج النهائية')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {d.item_stages.map((item) => (
+                      <tr key={item.item_id} title={item.explanation}>
+                        <td>{item.line_number ? `${item.line_number}. ` : ''}{item.description}</td>
+                        <td>{item.normalized_search_description || '—'}</td>
+                        <td><span className="diag-badge" data-tone={item.stage_label === 'product' ? 'ok' : 'warn'}>{item.stage_label}</span></td>
+                        <td>{item.exact_product_matches ?? 0} / {item.fuzzy_product_matches ?? 0}</td>
+                        <td>{item.category_template_mentions ?? 0}</td>
+                        <td>{item.subcategory_candidates ?? 0} / {item.main_category_candidates ?? 0}</td>
+                        <td>{Object.entries(item.excluded || {}).map(([status, count]) => `${count} ${status.replaceAll('_', ' ')}`).join(', ') || '—'}</td>
+                        <td>{item.final_results}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             </div>
           )}

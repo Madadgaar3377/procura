@@ -157,6 +157,38 @@ class MatchedItemDetail(ResponseModel):
     main_category: str | None = None
     subcategory: str | None = None
 
+class ItemMatchDetail(ResponseModel):
+    """One RFQ line a supplier matched, with the supplier product evidence behind it."""
+    item_id: str
+    line_number: int | None = None
+    rfq_description: str
+    match_type: Literal['exact_product', 'fuzzy_product', 'subcategory', 'main_category']
+    match_label: str
+    supplier_product: str = ''
+    evidence_source: str = ''
+    category: str | None = None
+    coverage: float | None = None
+    location: str | None = None
+    brand: str | None = None
+    brand_requested: str | None = None
+    related_product: str | None = None
+    availability_confirmed: bool = False
+    # Request words no supplier product of this kind contains (confirm in the quotation).
+    unconfirmed_terms: str | None = None
+
+
+class ItemMatchSummary(ResponseModel):
+    """Per RFQ line outcome: which stage produced its suppliers, from saved results."""
+    item_id: str
+    line_number: int | None = None
+    description: str
+    stage: Literal['product', 'subcategory', 'main_category', 'no_match']
+    exact_product_matches: int = 0
+    fuzzy_product_matches: int = 0
+    fallback_suppliers: int = 0
+    explanation: str
+
+
 class MatchSummary(MatchOut):
     supplier_name: str
     covered_items: list[str]
@@ -183,6 +215,10 @@ class MatchSummary(MatchOut):
     matched_item_count: int = 0
     matched_items: list[MatchedItemDetail] = Field(default_factory=list)
     saved_price_available: bool = False
+    # product (stage 1, confirmed product evidence) | potential (category fallback)
+    match_group: Literal['product', 'potential'] | None = None
+    item_matches: list[ItemMatchDetail] = Field(default_factory=list)
+    availability_note: str | None = None
 
 
 class InvitationSummary(InvitationOut):
@@ -342,7 +378,16 @@ class MatchResults(ResponseModel):
     main_category_matches: int = 0
     excluded_suppliers: int = 0
     excluded_by_status: dict[str, int] = Field(default_factory=dict)
-    limit: int = 25
+    # Actual database counts of saved results (suppliers deduplicated by organization).
+    product_matches: int = 0
+    potential_suppliers: int = 0
+    total_results: int = 0
+    view: Literal['product', 'potential', 'total'] = 'product'
+    item_summaries: list[ItemMatchSummary] = Field(default_factory=list)
+    # Set when the RFQ delivery city is not a place (e.g. it repeats a product name). The
+    # city is then skipped as a matching signal; the buyer should correct it.
+    delivery_city_issue: str | None = None
+    limit: int = 10
     offset: int = 0
 
 class MatchingSupplierDiagnostic(ResponseModel):
@@ -417,6 +462,9 @@ class MatchingDiagnosticOut(ResponseModel):
     invitation_statuses: dict[str, int] = Field(default_factory=dict)
     quotation_statuses: dict[str, int] = Field(default_factory=dict)
     item_diagnostics: list[MatchingItemDiagnostic] = Field(default_factory=list)
+    # Three-stage outcome per RFQ line (read-only re-evaluation, nothing persisted).
+    item_stages: list[dict] = Field(default_factory=list)
+    delivery_city_issue: str | None = None
     eligible_suppliers: list[MatchingEligibleSupplierDiagnostic] = Field(default_factory=list)
     excluded_suppliers: list[MatchingSupplierDiagnostic] = Field(default_factory=list)
     job_status: list[OutboxOut]
@@ -427,6 +475,41 @@ class MatchingDiagnosticOut(ResponseModel):
     channel_delivery: dict[str, dict[str, int]] = Field(default_factory=dict)
     reminders: dict[str, Any] = Field(default_factory=dict)
     failed_job_reasons: list[str] = Field(default_factory=list)
+
+class FallbackInvitationRequest(ResponseModel):
+    supplier_org_ids: list[str] = Field(min_length=1, max_length=100)
+
+
+class FallbackInvitationOut(ResponseModel):
+    rfq_id: str
+    invited: int
+    skipped: list[str] = Field(default_factory=list)
+    availability_confirmation_required: bool = True
+
+
+class RematchApplyRequest(ResponseModel):
+    # Explicit authorization: the exact RFQ reference must be typed to apply a repair.
+    confirm_reference: str = Field(min_length=3, max_length=40)
+    # Repairs never notify suppliers unless this is explicitly enabled.
+    send_invitations: bool = False
+
+
+class RematchPreviewOut(ResponseModel):
+    rfq_id: str
+    rfq_reference: str
+    rfq_revision: int
+    previous: dict
+    proposed: dict
+    irrelevant_previous_matches: int
+    irrelevant_previous_matches_invited: int
+    newly_identified_product_suppliers: int
+    examples_removed: list[str] = Field(default_factory=list)
+    examples_new: list[str] = Field(default_factory=list)
+    items: list[dict] = Field(default_factory=list)
+    product_evidence_examples: list[dict] = Field(default_factory=list)
+    applied: bool = False
+    invitations_sent: int = 0
+
 
 class MatchingRerunOut(ResponseModel):
     rfq_id: str

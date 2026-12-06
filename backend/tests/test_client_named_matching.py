@@ -60,29 +60,31 @@ def test_named_items_preserve_partial_suppliers_and_notification_scope():
         db.flush()
         started = perf_counter()
         before = _match_batch(db, rfq, evaluate_only=True)
-        assert set(before['auto_invite_ids']) == {'flood', 'fuzzy', 'female', 'pipe'}
-        # Category capability alone and undeclared delivery coverage are not matches.
-        assert 'broad' not in before['eligible_ids']
-        assert before['ineligible_detail']['broad'].startswith('insufficient_evidence')
-        assert 'undeclared_city' not in before['eligible_ids']
-        assert before['ineligible_detail']['undeclared_city'].startswith('location_unconfirmed')
-        # "Plug Mi" restates the Plugs and Sockets subcategory: that capability is the evidence.
-        assert 'undeclared_city' not in before['auto_invite_ids']
-        assert 'unrelated' not in before['auto_invite_ids']
-        assert before['item_levels']['plugmi-item'].get('subcategory', 0) >= 1
+        # Product evidence (own product wording or price list) for at least one line. Delivery
+        # coverage ranks suppliers and is shown; it does not reject them.
+        assert set(before['auto_invite_ids']) == {'flood', 'fuzzy', 'female', 'pipe', 'other_city', 'undeclared_city'}
+        # Main-category capability alone is never a product match; every line here has product or
+        # subcategory evidence, so the main-category fallback is not even reached.
+        assert 'broad' not in before['auto_invite_ids'] and 'broad' not in before['eligible_ids']
+        assert 'unrelated' not in before['eligible_ids']
+        # "Plug Mi" (a malleable-iron plug) is not an electrical female plug: no supplier lists it, so
+        # the Plugs and Sockets holder is only a potential supplier for that line.
+        assert before['item_levels']['plugmi-item'] == {'subcategory': 1}
         result = match_and_invite(db, rfq)
         db.flush()
         elapsed_ms = round((perf_counter() - started) * 1000, 1)
-        assert result['new_invitations'] == 4
+        assert result['new_invitations'] == 6
         invited = {row.supplier_org_id: set(row.matched_item_ids) for row in db.scalars(
             select(Invitation).where(Invitation.rfq_id == rfq.id))}
         assert invited['flood'] == {'flood-item'}
         assert invited['fuzzy'] == {'flood-item'}
-        assert {'female-item', 'threeway-item', 'plugmi-item'} <= invited['female']
+        # Invitations name only the lines with product evidence.
+        assert invited['female'] == {'female-item', 'threeway-item'}
         assert invited['pipe'] == {'pipe-item'}
-        assert 'broad' not in invited and 'unrelated' not in invited and 'undeclared_city' not in invited
-        assert db.scalar(select(RFQMatch).where(RFQMatch.rfq_id == rfq.id,
-                                                RFQMatch.supplier_org_id == 'other_city')).status == 'location_mismatch'
+        assert 'broad' not in invited and 'unrelated' not in invited
+        from app.models import RFQItemMatch
+        other = db.scalar(select(RFQItemMatch).where(RFQItemMatch.rfq_id == rfq.id, RFQItemMatch.supplier_org_id == 'other_city'))
+        assert other.signals['location'] == 'not_covered'
         flood_invitation = db.scalar(select(Invitation).where(Invitation.rfq_id == rfq.id,
                                                               Invitation.supplier_org_id == 'flood'))
         quotation = prepare_invitation_quote(db, flood_invitation.id)

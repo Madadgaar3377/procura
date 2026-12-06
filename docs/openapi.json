@@ -12838,7 +12838,7 @@
               "type": "integer",
               "maximum": 100,
               "minimum": 1,
-              "default": 25,
+              "default": 10,
               "title": "Limit"
             }
           },
@@ -12859,8 +12859,8 @@
             "required": false,
             "schema": {
               "type": "string",
-              "pattern": "^(filtered|total)$",
-              "default": "filtered",
+              "pattern": "^(filtered|product|potential|total)$",
+              "default": "product",
               "title": "View"
             }
           },
@@ -13054,6 +13054,170 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/MatchResults"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/matching/rfqs/{rfq_id}/potential-invitations": {
+      "post": {
+        "tags": [
+          "Supplier Matching"
+        ],
+        "summary": "Invite Potential Suppliers",
+        "description": "Buyer-approved invitations for category fallback suppliers (never sent automatically).\n\nThe supplier is asked to confirm product availability; no automatic quotation is prepared.",
+        "operationId": "invite_potential_suppliers_api_v1_matching_rfqs__rfq_id__potential_invitations_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "rfq_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Rfq Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FallbackInvitationRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FallbackInvitationOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/matching/admin/rfqs/{rfq_id}/rematch-preview": {
+      "get": {
+        "tags": [
+          "Supplier Matching"
+        ],
+        "summary": "Admin Rematch Preview",
+        "description": "Dry run of the current matching rules against saved results. Writes nothing.",
+        "operationId": "admin_rematch_preview_api_v1_matching_admin_rfqs__rfq_id__rematch_preview_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "rfq_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Rfq Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RematchPreviewOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/matching/admin/rfqs/{rfq_id}/rematch-apply": {
+      "post": {
+        "tags": [
+          "Supplier Matching"
+        ],
+        "summary": "Admin Rematch Apply",
+        "description": "Apply the current matching rules to an existing RFQ after an explicit confirmation.\n\nQuotations, invitations and notification records are never deleted. Unless\n``send_invitations`` is set, no invitation is created, cancelled or notified.",
+        "operationId": "admin_rematch_apply_api_v1_matching_admin_rfqs__rfq_id__rematch_apply_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "rfq_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Rfq Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RematchApplyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RematchPreviewOut"
                 }
               }
             }
@@ -28702,6 +28866,54 @@
         ],
         "title": "ExtractionConfirm"
       },
+      "FallbackInvitationOut": {
+        "properties": {
+          "rfq_id": {
+            "type": "string",
+            "title": "Rfq Id"
+          },
+          "invited": {
+            "type": "integer",
+            "title": "Invited"
+          },
+          "skipped": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Skipped"
+          },
+          "availability_confirmation_required": {
+            "type": "boolean",
+            "title": "Availability Confirmation Required",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "rfq_id",
+          "invited"
+        ],
+        "title": "FallbackInvitationOut"
+      },
+      "FallbackInvitationRequest": {
+        "properties": {
+          "supplier_org_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Supplier Org Ids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "supplier_org_ids"
+        ],
+        "title": "FallbackInvitationRequest"
+      },
       "FavoriteStateOut": {
         "properties": {
           "supplier_org_id": {
@@ -30078,6 +30290,205 @@
         ],
         "title": "InvoiceReview"
       },
+      "ItemMatchDetail": {
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "title": "Item Id"
+          },
+          "line_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line Number"
+          },
+          "rfq_description": {
+            "type": "string",
+            "title": "Rfq Description"
+          },
+          "match_type": {
+            "type": "string",
+            "enum": [
+              "exact_product",
+              "fuzzy_product",
+              "subcategory",
+              "main_category"
+            ],
+            "title": "Match Type"
+          },
+          "match_label": {
+            "type": "string",
+            "title": "Match Label"
+          },
+          "supplier_product": {
+            "type": "string",
+            "title": "Supplier Product",
+            "default": ""
+          },
+          "evidence_source": {
+            "type": "string",
+            "title": "Evidence Source",
+            "default": ""
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "coverage": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Coverage"
+          },
+          "location": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location"
+          },
+          "brand": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brand"
+          },
+          "brand_requested": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brand Requested"
+          },
+          "related_product": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Related Product"
+          },
+          "availability_confirmed": {
+            "type": "boolean",
+            "title": "Availability Confirmed",
+            "default": false
+          },
+          "unconfirmed_terms": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unconfirmed Terms"
+          }
+        },
+        "type": "object",
+        "required": [
+          "item_id",
+          "rfq_description",
+          "match_type",
+          "match_label"
+        ],
+        "title": "ItemMatchDetail",
+        "description": "One RFQ line a supplier matched, with the supplier product evidence behind it."
+      },
+      "ItemMatchSummary": {
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "title": "Item Id"
+          },
+          "line_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line Number"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "stage": {
+            "type": "string",
+            "enum": [
+              "product",
+              "subcategory",
+              "main_category",
+              "no_match"
+            ],
+            "title": "Stage"
+          },
+          "exact_product_matches": {
+            "type": "integer",
+            "title": "Exact Product Matches",
+            "default": 0
+          },
+          "fuzzy_product_matches": {
+            "type": "integer",
+            "title": "Fuzzy Product Matches",
+            "default": 0
+          },
+          "fallback_suppliers": {
+            "type": "integer",
+            "title": "Fallback Suppliers",
+            "default": 0
+          },
+          "explanation": {
+            "type": "string",
+            "title": "Explanation"
+          }
+        },
+        "type": "object",
+        "required": [
+          "item_id",
+          "description",
+          "stage",
+          "explanation"
+        ],
+        "title": "ItemMatchSummary",
+        "description": "Per RFQ line outcome: which stage produced its suppliers, from saved results."
+      },
       "LinkProductsInput": {
         "properties": {
           "material_ids": {
@@ -30513,10 +30924,53 @@
             "type": "object",
             "title": "Excluded By Status"
           },
+          "product_matches": {
+            "type": "integer",
+            "title": "Product Matches",
+            "default": 0
+          },
+          "potential_suppliers": {
+            "type": "integer",
+            "title": "Potential Suppliers",
+            "default": 0
+          },
+          "total_results": {
+            "type": "integer",
+            "title": "Total Results",
+            "default": 0
+          },
+          "view": {
+            "type": "string",
+            "enum": [
+              "product",
+              "potential",
+              "total"
+            ],
+            "title": "View",
+            "default": "product"
+          },
+          "item_summaries": {
+            "items": {
+              "$ref": "#/components/schemas/ItemMatchSummary"
+            },
+            "type": "array",
+            "title": "Item Summaries"
+          },
+          "delivery_city_issue": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery City Issue"
+          },
           "limit": {
             "type": "integer",
             "title": "Limit",
-            "default": 25
+            "default": 10
           },
           "offset": {
             "type": "integer",
@@ -30756,6 +31210,39 @@
             "type": "boolean",
             "title": "Saved Price Available",
             "default": false
+          },
+          "match_group": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "product",
+                  "potential"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Match Group"
+          },
+          "item_matches": {
+            "items": {
+              "$ref": "#/components/schemas/ItemMatchDetail"
+            },
+            "type": "array",
+            "title": "Item Matches"
+          },
+          "availability_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Availability Note"
           }
         },
         "type": "object",
@@ -31011,6 +31498,25 @@
             },
             "type": "array",
             "title": "Item Diagnostics"
+          },
+          "item_stages": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Item Stages"
+          },
+          "delivery_city_issue": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery City Issue"
           },
           "eligible_suppliers": {
             "items": {
@@ -38671,6 +39177,116 @@
           "refresh_token"
         ],
         "title": "RefreshRequest"
+      },
+      "RematchApplyRequest": {
+        "properties": {
+          "confirm_reference": {
+            "type": "string",
+            "maxLength": 40,
+            "minLength": 3,
+            "title": "Confirm Reference"
+          },
+          "send_invitations": {
+            "type": "boolean",
+            "title": "Send Invitations",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "confirm_reference"
+        ],
+        "title": "RematchApplyRequest"
+      },
+      "RematchPreviewOut": {
+        "properties": {
+          "rfq_id": {
+            "type": "string",
+            "title": "Rfq Id"
+          },
+          "rfq_reference": {
+            "type": "string",
+            "title": "Rfq Reference"
+          },
+          "rfq_revision": {
+            "type": "integer",
+            "title": "Rfq Revision"
+          },
+          "previous": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Previous"
+          },
+          "proposed": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Proposed"
+          },
+          "irrelevant_previous_matches": {
+            "type": "integer",
+            "title": "Irrelevant Previous Matches"
+          },
+          "irrelevant_previous_matches_invited": {
+            "type": "integer",
+            "title": "Irrelevant Previous Matches Invited"
+          },
+          "newly_identified_product_suppliers": {
+            "type": "integer",
+            "title": "Newly Identified Product Suppliers"
+          },
+          "examples_removed": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Examples Removed"
+          },
+          "examples_new": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Examples New"
+          },
+          "items": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "product_evidence_examples": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Product Evidence Examples"
+          },
+          "applied": {
+            "type": "boolean",
+            "title": "Applied",
+            "default": false
+          },
+          "invitations_sent": {
+            "type": "integer",
+            "title": "Invitations Sent",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "rfq_id",
+          "rfq_reference",
+          "rfq_revision",
+          "previous",
+          "proposed",
+          "irrelevant_previous_matches",
+          "irrelevant_previous_matches_invited",
+          "newly_identified_product_suppliers"
+        ],
+        "title": "RematchPreviewOut"
       },
       "Reorder": {
         "properties": {

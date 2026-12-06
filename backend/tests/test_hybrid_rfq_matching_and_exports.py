@@ -214,14 +214,14 @@ def test_pumps_and_filters_matching_terminology_regions_and_dedupe():
         db.commit()
 
         # s_pump_exact (Eastern Province covers Khobar + exact material),
-        # s_filter_kw (Al Khobar alias + trade_keywords/ImportedSupplierTrade),
-        # s_catalog (الخبر alias + verified PriceBookItem for m_pump)
-        assert first['eligible_suppliers'] == 3
-        assert first['new_invitations'] == 3
+        # s_filter_kw ("cartridge filtration" product wording; "multi media" unconfirmed),
+        # s_catalog (الخبر alias + verified PriceBookItem for m_pump),
+        # s_jeddah (exact material, serves Jeddah only: matched, ranked lower, flagged).
+        assert first['eligible_suppliers'] == 4
+        assert first['new_invitations'] == 4
 
         invited_ids = set(db.scalars(select(Invitation.supplier_org_id).where(Invitation.rfq_id == rfq.id)).all())
-        assert invited_ids == {ids['s_pump_exact'], ids['s_filter_kw'], ids['s_catalog']}
-        assert ids['s_jeddah'] not in invited_ids
+        assert invited_ids == {ids['s_pump_exact'], ids['s_filter_kw'], ids['s_catalog'], ids['s_jeddah']}
         assert ids['s_suspended'] not in invited_ids
         assert ids['s_elec'] not in invited_ids
 
@@ -232,8 +232,9 @@ def test_pumps_and_filters_matching_terminology_regions_and_dedupe():
 
         # Check persisted exclusion reasons
         matches = {m.supplier_org_id: m for m in db.scalars(select(RFQMatch).where(RFQMatch.rfq_id == rfq.id)).all()}
-        assert matches[ids['s_jeddah']].status == 'location_mismatch'
+        assert matches[ids['s_jeddah']].score < matches[ids['s_pump_exact']].score
         assert matches[ids['s_suspended']].status == 'suspended'
+        assert ids['s_elec'] not in matches
         rfq_id = rfq.id
 
     # Admin matching diagnostics verification
@@ -245,9 +246,9 @@ def test_pumps_and_filters_matching_terminology_regions_and_dedupe():
     assert diag['classified_items'] == 2
     assert diag['unclassified_items'] == 0
     assert diag['exact_matches'] >= 2
-    assert diag['invitations_created'] == 3
-    assert len(diag['eligible_suppliers']) == 3
-    assert any(s['supplier_org_id'] == ids['s_jeddah'] and s['status'] == 'location_mismatch' for s in diag['excluded_suppliers'])
+    assert diag['invitations_created'] == 4
+    assert len(diag['eligible_suppliers']) == 4
+    assert any(s['supplier_org_id'] == ids['s_suspended'] and s['status'] == 'suspended' for s in diag['excluded_suppliers'])
     assert any(s['supplier_org_id'] == ids['s_suspended'] and s['status'] == 'suspended' for s in diag['excluded_suppliers'])
 
 

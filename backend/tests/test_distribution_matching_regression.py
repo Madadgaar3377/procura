@@ -86,17 +86,18 @@ def test_strict_matching_all_batches_idempotency_and_historical_audit(incident):
     with sessions() as db:
         result = match_and_invite(db, db.get(RFQ, RFQ_ID), limit=2, bounded=True)
         db.commit()
-        # "Distribution Panels" restates its subcategory: product links and the Distribution
-        # Panels capability qualify; main-category capability (a-ups, b-generic) does not.
-        assert result['eligible_suppliers'] == 4
-        assert result['new_invitations'] == 4
-        assert {inv.supplier_org_id for inv in result['invitations']} == {'z-exact', 'z-sub', 'z-linked', 'd-unknown'}
+        # Product evidence: the requested Material Master product (z-exact) and a linked
+        # "Distribution Panels" product (z-linked). The line has product matches, so the
+        # Distribution Panels capability holders are not used (no category fallback), and
+        # main-category capability (a-ups, b-generic) is never evidence.
+        assert result['eligible_suppliers'] == 2
+        assert result['new_invitations'] == 2
+        assert {inv.supplier_org_id for inv in result['invitations']} == {'z-exact', 'z-linked'}
         statuses = dict(db.execute(select(RFQMatch.supplier_org_id, RFQMatch.status)).all())
-        assert statuses['a-ups'] == statuses['b-generic'] == 'insufficient_evidence'
-        assert statuses['c-riyadh'] == 'location_mismatch'
-        # Service area undeclared, office in the delivery city (Jeddah): covered.
-        assert statuses['d-unknown'] == 'eligible'
-        assert statuses['e-unapproved'] == 'pending_approval'
+        # Earlier incorrect matches with an invitation are kept as audit rows, never deleted.
+        assert statuses['a-ups'] == statuses['b-generic'] == 'not_matched'
+        for key in ('z-sub', 'c-riyadh', 'd-unknown', 'e-unapproved'):
+            assert key not in statuses
         # Earlier incorrect matches are corrected with an audit; their undelivered
         # invitations are superseded (kept as cancelled records), never deleted.
         assert len(db.scalars(select(AuditEvent).where(AuditEvent.action == 'rfq.match_eligibility_corrected')).all()) == 2
@@ -107,19 +108,18 @@ def test_strict_matching_all_batches_idempotency_and_historical_audit(incident):
         again = match_and_invite(db, db.get(RFQ, RFQ_ID), limit=2)
         db.commit()
         assert again['new_invitations'] == 0
-        # 4 new + 2 historical records (cancelled), nothing deleted or duplicated.
-        assert len(db.scalars(select(Invitation)).all()) == 6
-        assert eligible_orgs(db, db.get(RFQ, RFQ_ID), list(statuses)) == {'z-exact', 'z-sub', 'z-linked', 'd-unknown'}
-        assert any('office is in Jeddah' in r for r in db.scalar(select(RFQMatch).where(RFQMatch.supplier_org_id == 'd-unknown')).reasons)
+        # 2 new + 2 historical records (cancelled), nothing deleted or duplicated.
+        assert len(db.scalars(select(Invitation)).all()) == 4
+        assert eligible_orgs(db, db.get(RFQ, RFQ_ID), list(statuses)) == {'z-exact', 'z-linked'}
         old = db.scalar(select(Invitation).where(Invitation.supplier_org_id == 'a-ups'))
         event = Outbox(event='rfq.invitation', payload={'rfq_id': RFQ_ID, 'supplier_org_id': 'a-ups', 'invitation_id': old.id})
         db.add(event); db.flush(); prepare(db, event)
-        assert event.status == 'skipped' and event.payload['eligibility_reason'].startswith('insufficient_evidence')
+        assert event.status == 'skipped' and event.payload['eligibility_reason'].startswith('not_matched: No product')
         assert old.status == 'cancelled'
     response = client.get(f'/api/v1/matching/rfqs/{RFQ_ID}/results')
     assert response.status_code == 200, response.text
     data = response.json()
-    assert data['matched_suppliers'] == 4 and data['invited_suppliers'] == 4
+    assert data['matched_suppliers'] == 2 and data['invited_suppliers'] == 2
     for match in data['matches']:
         assert not any(reason.startswith(('main_category_item:', 'exact_materials:', 'item:')) for reason in match['reasons'])
         assert 'unverified' in match['brand_requirement_status']
@@ -139,11 +139,9 @@ def test_material_family_and_buyer_subcategory_both_searched(incident):
                           confirmed=True, accepts_rfqs=True, eligibility_status='enabled'))
         db.flush()
         result = _match_batch(db, db.get(RFQ, RFQ_ID), evaluate_only=True)
-        # Both subcategories are searched, but only the one the line names (Distribution
-        # Panels, from the Material Master) is evidence: a UPS-only supplier is unrelated.
-        assert 'z-sub' in result['eligible_ids'] and 'z-exact' in result['auto_invite_ids']
+        # A stale buyer subcategory does not hide product evidence; a UPS-only supplier is unrelated.
+        assert {'z-exact', 'z-linked'} <= set(result['auto_invite_ids'])
         assert 'ups-only' not in result['eligible_ids']
-        assert result['ineligible_detail']['ups-only'].startswith(('insufficient_evidence', 'location'))
         db.rollback()
 
 
@@ -201,9 +199,13 @@ def test_coverage_cannot_be_borrowed_from_an_unrelated_product(incident):
         db.add(Capability(org_id='z-exact', category_id='ups', city='Jeddah', confirmed=True,
                           material_ids=['supplier-ups'], eligibility_status='enabled'))
         db.flush()
-        result = match_and_invite(db, db.get(RFQ, RFQ_ID))
-        assert 'z-exact' not in {i.supplier_org_id for i in result['invitations']}
-        assert db.scalar(select(RFQMatch.status).where(RFQMatch.supplier_org_id == 'z-exact')) == 'location_mismatch'
+        from app.models import RFQItemMatch
+        match_and_invite(db, db.get(RFQ, RFQ_ID))
+        # The panel capability serves Riyadh; the UPS capability's Jeddah area is not borrowed.
+        row = db.scalar(select(RFQItemMatch).where(RFQItemMatch.supplier_org_id == 'z-exact'))
+        assert row.signals['location'] == 'not_covered'
+        linked = db.scalar(select(RFQItemMatch).where(RFQItemMatch.supplier_org_id == 'z-linked'))
+        assert linked.signals['location'] == 'covered' and linked.rank_score > row.rank_score
 
 
 def test_explicit_taxonomy_repair_is_audited_idempotent_and_preserves_material_id(incident):
@@ -221,7 +223,7 @@ def test_explicit_taxonomy_repair_is_audited_idempotent_and_preserves_material_i
         before = match_and_invite(db, db.get(RFQ, RFQ_ID))
         assert 'z-linked' in {i.supplier_org_id for i in before['invitations']}
         linked = db.scalar(select(RFQMatch).where(RFQMatch.supplier_org_id == 'z-linked'))
-        assert 'alias_item:item' in linked.reasons and 'taxonomy:item=electrical/' in linked.reasons
+        assert 'exact_material_item:item' in linked.reasons and 'item:item' in linked.reasons
         assert reclassify(db, product.id, 'panels')
         db.flush()
         assert not reclassify(db, product.id, 'panels')
@@ -230,7 +232,7 @@ def test_explicit_taxonomy_repair_is_audited_idempotent_and_preserves_material_i
         after = match_and_invite(db, db.get(RFQ, RFQ_ID))
         assert after['new_invitations'] == 0
         linked = db.scalar(select(RFQMatch).where(RFQMatch.supplier_org_id == 'z-linked'))
-        assert 'taxonomy:item=electrical/panels' in linked.reasons
+        assert 'exact_material_item:item' in linked.reasons
         assert len(db.scalars(select(Invitation).where(Invitation.supplier_org_id == 'z-linked')).all()) == 1
 
 
@@ -242,8 +244,8 @@ def test_rematch_script_dry_run_compares_then_apply_supersedes(incident, capsys)
         run(db, RFQ_ID, apply=False, correct_taxonomy=False, min_confidence=0.8)
         out = capsys.readouterr().out
         assert 'OLD (stored): matched suppliers=2 active invitations=2' in out
-        assert 'final eligible suppliers=4' in out
-        assert 'invitations superseded (never delivered)=2' in out and 'new invitations=4' in out
+        assert 'final eligible suppliers=2' in out
+        assert 'invitations superseded (never delivered)=2' in out and 'new invitations=2' in out
         assert "provenance 'Distribution Panels; Brands: ABB': 1 supplier(s) link it" in out
         # Dry run wrote nothing.
         assert {i.status for i in db.scalars(select(Invitation))} == {'invited'}
@@ -253,7 +255,7 @@ def test_rematch_script_dry_run_compares_then_apply_supersedes(incident, capsys)
     with sessions() as db:
         statuses = {i.supplier_org_id: i.status for i in db.scalars(select(Invitation))}
         assert statuses['a-ups'] == statuses['b-generic'] == 'cancelled'
-        assert {k for k, v in statuses.items() if v == 'invited'} == {'z-exact', 'z-sub', 'z-linked', 'd-unknown'}
+        assert {k for k, v in statuses.items() if v == 'invited'} == {'z-exact', 'z-linked'}
         # Applying again changes nothing.
         before = db.scalar(select(func.count()).select_from(Invitation))
     with sessions() as db:

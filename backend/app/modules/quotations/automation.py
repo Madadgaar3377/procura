@@ -97,6 +97,9 @@ def prepare_invitation_quote(db, invitation_id):
     if not rfq or rfq.status not in {'published','collecting_quotes'} or utc(rfq.response_deadline)<=datetime.now(timezone.utc):return None
     from app.modules.notifications.procurement import eligible_orgs
     if inv.supplier_org_id not in eligible_orgs(db,rfq,[inv.supplier_org_id]):return None
+    # Automatic quotations only for confirmed product matches, never category fallback suppliers.
+    from app.modules.matching.hierarchical import is_product_match
+    if not is_product_match(db,rfq.id,inv.supplier_org_id):return None
     quote=prepare_authorized_quote(db,invitation_id)
     if quote:return quote
     return build_draft(db,inv,automatic=True,allow_empty=False)

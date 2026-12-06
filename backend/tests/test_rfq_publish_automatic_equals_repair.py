@@ -121,14 +121,17 @@ def test_publish_then_worker_matches_exactly_what_a_full_evaluation_finds(env, m
         assert job.status == 'processed' and 'cursor' not in job.payload and job.payload.get('completed_at')
         matched, invited = stored(db, rfq_id)
         full = matching._match_batch(db, db.get(RFQ, rfq_id), evaluate_only=True)   # unbounded, nothing written
-        assert matched == set(full['eligible_ids'])
+        # Product matches are stored and invited; potential (category fallback) suppliers are
+        # listed by the evaluation but never matched or invited automatically.
+        assert matched == set(full['auto_invite_ids'])
         assert invited == set(full['auto_invite_ids'])
-        assert len(matched) == 3 + 57 and not any(s.startswith('bulk-valves') for s in matched)
+        assert set(full['eligible_ids']) - matched == {'imp-pipes', 'blanket-mech'}
+        assert len(matched) == 2 + 57 and not any(s.startswith('bulk-valves') for s in matched)
         assert job.payload['evaluated_suppliers'] >= len(matched)
         # Strongest evidence stays distinguishable: product evidence is never reported as broad.
         strongest = {oid: levels[0] for oid, levels in full['match_levels'].items()}
         assert strongest['exact-fittings'] == matching.LEVEL_EXACT   # the line selects plug-mi
-        assert strongest['text-plugs'] in {matching.LEVEL_ALIAS, matching.LEVEL_FAMILY}
+        assert strongest['text-plugs'] in {matching.LEVEL_EXACT, matching.LEVEL_ALIAS, matching.LEVEL_FAMILY}
         # Category-only candidates are not matched, counted or invited.
         assert 'imp-fittings' not in matched and 'main-elec' not in matched and 'main-elec' not in invited
         invitation_events = db.scalars(select(Outbox).where(Outbox.event == 'rfq.invitation')).all()
@@ -188,6 +191,7 @@ def test_invitation_job_evaluates_once_and_records_the_exact_skip_reason(env, mo
 
 def test_worker_poll_stops_claiming_after_its_time_budget(env, monkeypatch):
     sessions, _, _ = env
+    bulk_suppliers(sessions, 3)
     client = buyer_app(sessions)
     rfq_id, _ = create_and_publish(client)
     with sessions() as db:

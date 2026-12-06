@@ -129,8 +129,8 @@ def test_exact_material_and_incorrect_material_exclusion_and_status_exclusions()
         matches = {m.supplier_org_id: m for m in db.scalars(select(RFQMatch).where(RFQMatch.rfq_id == rfq.id)).all()}
         assert matches[s_exact.id].status == 'eligible'
         assert s_ups.id not in matches
-        assert matches[s_broad.id].status == 'insufficient_evidence'
-        assert matches[s_broad.id].reasons[0].startswith('Category capability only (main category)')
+        # The line has a product match, so main-category fallback is never run or recorded.
+        assert s_broad.id not in matches
         assert matches[s_rejected.id].status == 'rejected'
         assert matches[s_suspended.id].status == 'suspended'
         assert matches[s_inactive.id].status == 'inactive'
@@ -172,21 +172,22 @@ def test_regional_eligibility_multi_item_and_duplicate_prevention():
 
         first = match_and_invite(db, rfq)
         db.commit()
-        assert first['eligible_suppliers'] == 2
-        assert first['new_invitations'] == 2
+        # Location ranks and is shown; it does not reject a supplier of the exact product.
+        assert first['eligible_suppliers'] == 3
+        assert first['new_invitations'] == 3
 
         # Repeated run must NOT duplicate RFQMatch or Invitation
         second = match_and_invite(db, rfq)
         db.commit()
         assert second['new_invitations'] == 0
-        assert db.scalar(select(func.count(Invitation.id)).where(Invitation.rfq_id == rfq.id)) == 2
+        assert db.scalar(select(func.count(Invitation.id)).where(Invitation.rfq_id == rfq.id)) == 3
         assert db.scalar(select(func.count(RFQMatch.id)).where(RFQMatch.rfq_id == rfq.id)) == 3
 
         matches = {m.supplier_org_id: m for m in db.scalars(select(RFQMatch).where(RFQMatch.rfq_id == rfq.id)).all()}
         assert matches[s_full.id].status == 'eligible'
         assert matches[s_partial.id].status == 'partial'
-        assert matches[s_wrong_city.id].status == 'location_mismatch'
-        assert matches[s_full.id].score > matches[s_partial.id].score
+        assert matches[s_wrong_city.id].status == 'partial'
+        assert matches[s_partial.id].score > matches[s_wrong_city.id].score   # covers Jeddah: ranked higher
 
 
 def test_large_supplier_dataset_performance():

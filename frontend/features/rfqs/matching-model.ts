@@ -4,8 +4,22 @@ export type Match = Schemas['MatchSummary'];
 // Display page size only: the matching engine evaluates every supplier regardless.
 export const PAGE_SIZE = 10;
 export const PAGE_SIZES = [10, 20, 50] as const;
-export const isRecommended = (match: Match) =>
-  (match.status === 'eligible' || match.status === 'partial') && match.service_coverage_status !== 'not covered';
+// Product matches: the supplier's own product data lists the requested product (stage 1).
+export const isProductMatch = (match: Match) => match.status === 'eligible' || match.status === 'partial';
+// Potential suppliers: category fallback only; product availability is not confirmed.
+export const isPotential = (match: Match) => match.status === 'potential';
+export const isRecommended = isProductMatch;
+export type ItemMatch = NonNullable<Match['item_matches']>[number];
+export const MATCH_LABELS: Record<string, string> = {
+  exact_product: 'Exact Product Match', fuzzy_product: 'Fuzzy Product Match',
+  subcategory: 'Subcategory Match', main_category: 'Main Category Match',
+};
+export const FALLBACK_NOTICE = 'Relevant supplier category found. Requested product availability is not confirmed.';
+/** Strongest per-line match type for a supplier row: exact > fuzzy > subcategory > main category. */
+export function bestMatchType(match: Match): string | null {
+  const types = (match.item_matches || []).map(row => row.match_type);
+  return ['exact_product', 'fuzzy_product', 'subcategory', 'main_category'].find(type => types.includes(type as ItemMatch['match_type'])) || null;
+}
 export const isSubmitted = (status?: string | null) =>
   ['submitted', 'shortlisted', 'awarded', 'rejected'].includes(status || '');
 
@@ -67,9 +81,14 @@ export function matchingState(data?: Schemas['MatchResults'], stalled = false) {
 
 // ---- Display state: tabs, server-side supplier queries and pagination ----
 
-export const TABS = ['filtered', 'total', 'invitations', 'quotations', 'notifications'] as const;
+export const TABS = ['product', 'potential', 'total', 'invitations', 'quotations', 'notifications'] as const;
 export type Tab = typeof TABS[number];
-export const isTab = (value: unknown): value is Tab => TABS.includes(value as Tab);
+export type SupplierView = 'product' | 'potential' | 'total';
+export const SUPPLIER_VIEWS: SupplierView[] = ['product', 'potential', 'total'];
+export const isSupplierView = (value: unknown): value is SupplierView => SUPPLIER_VIEWS.includes(value as SupplierView);
+// 'filtered' is the earlier name of the product view (kept for saved links).
+export const toTab = (value: unknown): Tab | null => value === 'filtered' ? 'product' : TABS.includes(value as Tab) ? value as Tab : null;
+export const isTab = (value: unknown): value is Tab => toTab(value) !== null;
 
 export type SupplierQuery = {
   q: string; discipline: string; main_category_id: string; subcategory_id: string;
@@ -87,23 +106,24 @@ export type PageQuery = { limit: number; offset: number };
 export type NotificationQuery = PageQuery & { channel: string; group: string };
 export type ViewState = {
   rfq: string;
-  filtered: SupplierQuery;
+  product: SupplierQuery;
+  potential: SupplierQuery;
   total: SupplierQuery;
   invitations: PageQuery;
   quotations: PageQuery & { kind: 'automatic' | 'manual' };
   notifications: NotificationQuery;
 };
 export const initialViews = (rfq: string): ViewState => ({
-  rfq, filtered: emptySupplierQuery(), total: emptySupplierQuery(),
+  rfq, product: emptySupplierQuery(), potential: emptySupplierQuery(), total: emptySupplierQuery(),
   invitations: { limit: PAGE_SIZE, offset: 0 },
   quotations: { limit: PAGE_SIZE, offset: 0, kind: 'automatic' },
   notifications: { limit: PAGE_SIZE, offset: 0, channel: '', group: '' },
 });
 
 /** Server-side paged, filtered and sorted supplier results. Only non-default values are sent. */
-export function supplierResultsPath(rfqId: string, view: 'filtered' | 'total', query: SupplierQuery) {
+export function supplierResultsPath(rfqId: string, view: SupplierView, query: SupplierQuery) {
   const params = new URLSearchParams({ limit: String(query.limit), offset: String(query.offset) });
-  if (view === 'total') params.set('view', 'total');
+  if (view !== 'product') params.set('view', view);
   const q = query.q.trim();
   if (q) params.set('q', q);
   for (const key of FILTER_KEYS) {

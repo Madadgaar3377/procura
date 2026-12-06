@@ -629,6 +629,7 @@ input::placeholder,textarea::placeholder{color:#4b5563;opacity:1}
 .dashboard-loading{display:contents}.skeleton-metric{min-height:200px}.dashboard-loading .skeleton-table,.dashboard-loading .skeleton-chart{min-height:350px}.dashboard-loading .skeleton-card{min-height:120px}
 
 .field-error{display:block;font-size:14px;line-height:1.45;color:#a12622}.field [aria-invalid="true"]{border-color:#b83732;box-shadow:0 0 0 1px #b8373220}
+.field-warning{display:block;font-size:14px;line-height:1.45;color:#8a5a00}
 
 /* Shared enterprise surfaces, including narrow and RTL workspaces. */
 :root{--ink:#0f172a;--body:#1e293b;--muted:#475569}
