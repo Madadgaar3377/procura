@@ -272,7 +272,7 @@ def _strength_sql():
                 (has('main_category_item:'),'broad'),else_='capability')
 
 
-def _supplier_filters(db,rfq,rfq_items,*,q,match_type,discipline,main_category_id,subcategory_id,location,brand,quotation):
+def _supplier_filters(db,rfq,rfq_items,*,q,match_type,discipline,main_category_id,subcategory_id,location,brand,quotation,invitation=None):
     """Server-side display filters over persisted RFQMatch rows. Matching itself is untouched."""
     from sqlalchemy import and_, exists
     from app.models import ImportedSupplierTrade
@@ -319,6 +319,12 @@ def _supplier_filters(db,rfq,rfq_items,*,q,match_type,discipline,main_category_i
         priced=exists().where(PriceBookItem.org_id==supplier,PriceBookItem.active.is_(True),or_(*scope)) if scope else None
         if quotation=='saved_price':conditions.append(priced if priced is not None else RFQMatch.id.is_(None))
         elif priced is not None:conditions.append(~priced)
+    if invitation:
+        # Display filter over recorded invitations; it never creates or changes one.
+        recorded=and_(Invitation.rfq_id==rfq.id,Invitation.supplier_org_id==supplier,Invitation.status!='cancelled')
+        if invitation=='not_invited':conditions.append(~exists().where(recorded))
+        else:conditions.append(exists().where(recorded,Invitation.status==(
+            'invited' if invitation=='pending' else invitation)))
     return conditions
 
 
@@ -339,6 +345,7 @@ def results(rfq_id:str,limit:int=Query(10,ge=1,le=100),offset:int=Query(0,ge=0),
             discipline:str|None=Query(None,max_length=120),main_category_id:str|None=Query(None,max_length=64),
             subcategory_id:str|None=Query(None,max_length=64),location:str|None=Query(None,max_length=100),
             brand:str|None=Query(None,max_length=100),quotation:str|None=Query(None,pattern='^(received|saved_price|manual)$'),
+            invitation:str|None=Query(None,pattern='^(not_invited|pending|accepted|declined)$'),
             sort:str=Query('relevance',pattern='^(relevance|name|name_desc|score)$'),
             invitation_limit:int|None=Query(None,ge=1,le=100),invitation_offset:int|None=Query(None,ge=0),
             user:User=Depends(current_user),db:Session=Depends(get_db)):
@@ -356,7 +363,7 @@ def results(rfq_id:str,limit:int=Query(10,ge=1,le=100),offset:int=Query(0,ge=0),
     org_filter=(Organization.is_supplier.is_(True),Organization.is_active.is_(True),Organization.verified_status.not_in({'rejected','suspended'}))
     visible=RFQMatch.status.in_({'product':MATCHED_STATUSES,'potential':potential_statuses,'total':candidate_statuses}[view])
     display_filters=_supplier_filters(db,rfq,rfq_items,q=q,match_type=match_type,discipline=discipline,
-        main_category_id=main_category_id,subcategory_id=subcategory_id,location=location,brand=brand,quotation=quotation)
+        main_category_id=main_category_id,subcategory_id=subcategory_id,location=location,brand=brand,quotation=quotation,invitation=invitation)
     ordering={
         'name':(Organization.name,Organization.id),
         'name_desc':(Organization.name.desc(),Organization.id),
@@ -383,10 +390,10 @@ def results(rfq_id:str,limit:int=Query(10,ge=1,le=100),offset:int=Query(0,ge=0),
             service_cities[org_id].add(city)
     invitation_by_supplier={}
     if supplier_ids:
-        for invitation,quote_status in db.execute(select(Invitation,Quotation.status)
+        for invitation,quote_status,quote_id in db.execute(select(Invitation,Quotation.status,Quotation.id)
             .outerjoin(Quotation,Quotation.invitation_id==Invitation.id)
             .where(Invitation.rfq_id==rfq.id,Invitation.supplier_org_id.in_(supplier_ids))).all():
-            invitation_by_supplier[invitation.supplier_org_id]=(invitation.status,quote_status)
+            invitation_by_supplier[invitation.supplier_org_id]=(invitation.status,quote_status,invitation,quote_id)
     from app.modules.capabilities.public_details import published_details_batch
     visible_ids=[org.id for _,org in match_rows if org.is_supplier and org.is_active and org.verified_status=='verified']
     public_by_org=published_details_batch(db,visible_ids,orgs_by_id)
@@ -438,7 +445,7 @@ def results(rfq_id:str,limit:int=Query(10,ge=1,le=100),offset:int=Query(0,ge=0),
         covered=[reason[5:] for reason in (match.reasons or []) if reason.startswith('item:')]
         directory_visible=bool(org.is_supplier and org.is_active and org.verified_status=='verified')
         public=public_by_org.get(org.id,{}) if directory_visible else {}
-        invitation_status,quotation_status=invitation_by_supplier.get(org.id,(None,None))
+        invitation_status,quotation_status,invitation_row,quotation_id=invitation_by_supplier.get(org.id,(None,None,None,None))
         # Internal markers remain persisted for legacy consumers, never display them.
         display_reasons=[reason for reason in (match.reasons or []) if not reason.startswith(INTERNAL_REASON_PREFIXES)]
         levels=match_level(match.reasons) if match.status in {'eligible','partial',hierarchical.POTENTIAL_STATUS} else []
@@ -475,10 +482,17 @@ def results(rfq_id:str,limit:int=Query(10,ge=1,le=100),offset:int=Query(0,ge=0),
             'service_coverage_status':_coverage_status(item_matches.get(org.id,[])),
             'invitation_review_required':historical_review,
             'invitation_status':invitation_status,'quotation_status':quotation_status,
+            # Row actions (reminder, invitation history, view quotation). Draft quotations stay private.
+            'invitation_id':invitation_row.id if invitation_row else None,
+            'invited_at':(invitation_row.invited_at or invitation_row.created_at) if invitation_row else None,
+            'reminder_count':(invitation_row.reminder_count or 0) if invitation_row else 0,
+            'quotation_id':quotation_id if quotation_status in {'submitted','shortlisted','awarded','rejected'} else None,
             # Actual delivery outcome per channel; a recorded invitation is not a delivery.
             'email_status':channel_status.get((org.id,'email'),{}).get('status') if invitation_status else None,
             'sms_status':channel_status.get((org.id,'sms'),{}).get('status') if invitation_status else None,
             'profile_url':f'/suppliers/{org.id}' if directory_visible else None,
+            # Same public logo the supplier directory shows; hidden for non-directory suppliers.
+            'logo_url':f'/api/v1/files/public/{org.logo_file_id}' if directory_visible and org.logo_file_id else None,
             'match_group':'product' if match.status in MATCHED_STATUSES else 'potential' if match.status==hierarchical.POTENTIAL_STATUS else None,
             'item_matches':item_matches.get(org.id,[]),
             'availability_note':hierarchical.FALLBACK_NOTICE if match.status==hierarchical.POTENTIAL_STATUS else None})

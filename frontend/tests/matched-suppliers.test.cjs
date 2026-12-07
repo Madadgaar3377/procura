@@ -36,8 +36,8 @@ const notifications={rfq_id:'r1',total:2,limit:10,offset:0,counts:{queued:0,acce
  {id:'n1',supplier_org_id:'s1',supplier_name:'Acme Materials',contact_name:'Sara',destination:'s***@acme.test',channel:'email',template:'rfq_invitation',status:'accepted',status_group:'accepted',failure_reason:null,created_at:'2026-11-01T10:00:00Z',sent_at:'2026-11-01T10:01:00Z',invitation_id:'i1',retryable:false},
  {id:'n2',supplier_org_id:'s2',supplier_name:'Category Supplier',contact_name:null,destination:'+966•••123',channel:'sms',template:'rfq_invitation',status:'failed',status_group:'failed',failure_reason:'provider_error',created_at:'2026-11-01T10:00:00Z',sent_at:null,invitation_id:'i2',retryable:true}]};
 
-function view({data=fixture,arabic=false,cooldown=false,embedded=false,id,admin=false}={}){
- let cursor=0;const state=[],requests=[],writes=[],messages=[];
+function view({data=fixture,arabic=false,cooldown=false,embedded=false,id,admin=false,confirm=true}={}){
+ let cursor=0;const state=[],requests=[],writes=[],messages=[],confirms=[];
  const store={favorites:[{supplier_org_id:'s1',name:'Acme Materials'}],data:structuredClone(data)};
  if(cooldown)store.data.invitations[1].next_reminder_at=new Date(Date.now()+86400000).toISOString();
  const rfqs=[{id:'r1',reference:'RFQ-001',title:'First RFQ',project_name:'Project Alpha',city:'Riyadh',status:'published'}, {id:'r2',reference:'RFQ-002',title:'Second RFQ',project_name:'Project Beta',city:'Jeddah',status:'published'}];
@@ -51,7 +51,8 @@ function view({data=fixture,arabic=false,cooldown=false,embedded=false,id,admin=
  '@/components/ui/button':{Button:button},
  '@/features/shared/ui':{State:({error,loading})=>error?React.createElement('div',{role:'alert'},error.message):loading?React.createElement('div',{role:'status'},'Loading'):null},
  '@/features/shared/server-list':{useServerList:base=>({rows:base?rfqs:[],controls:React.createElement('div',null,'Server RFQ search and paging'),reload(){},fetching:false})},
- '@/lib/api/client':{json:JSON.stringify,apiUrl:route=>`https://api.test/${route}`,api:async(route,init)=>{writes.push({route,...init});if(route.endsWith('/reminders'))return{queued:1,message:'Queued'};const supplier=route.split('/').at(-1);if(init.method==='PUT')store.favorites.push({supplier_org_id:supplier,name:'Saved'});if(init.method==='DELETE')store.favorites=store.favorites.filter(row=>row.supplier_org_id!==supplier);return{};}},
+ '@/features/shared/admin-confirm':{adminConfirm:async message=>{confirms.push(message);return confirm;}},
+ '@/lib/api/client':{json:JSON.stringify,assetUrl:route=>route?`https://api.test${route}`:'',apiUrl:route=>`https://api.test/${route}`,api:async(route,init)=>{writes.push({route,...init});if(route.endsWith('/reminders'))return{queued:1,message:'Queued'};const supplier=route.split('/').at(-1);if(init.method==='PUT')store.favorites.push({supplier_org_id:supplier,name:'Saved'});if(init.method==='DELETE')store.favorites=store.favorites.filter(row=>row.supplier_org_id!==supplier);return{};}},
  '@/lib/api/use-api':{useApi:route=>{requests.push(route);let value;
   if(route?.startsWith('rfqs/'))value={rfq:rfqs.find(row=>row.id===route.split('/')[1])||rfqs[0],items:[{main_category_id:'c1',quantity:'12',unit:'M'},{main_category_id:'c1',quantity:'3',unit:'M'}]};
   else if(route?.includes('/quotations-summary'))value=quotations;
@@ -63,25 +64,44 @@ function view({data=fixture,arabic=false,cooldown=false,embedded=false,id,admin=
  './matching-model':model,'./matching-copy':copy,'./admin-matching-diagnostics':{AdminMatchingDiagnostics:()=>null},'./matched-suppliers.module.css':{__esModule:true,default:new Proxy({},{get:(_,name)=>name})},
  };
  const panels=compile(path.join(rfqsDir,'matching-panels.tsx'),shared);
- const component=compile(path.join(rfqsDir,'matched-suppliers.tsx'),{...shared,'./matching-panels':panels});
+ const ui=compile(path.join(rfqsDir,'matching-ui.tsx'),{...shared,'./matching-panels':panels});
+ const local={...shared,'./matching-panels':panels,'./matching-ui':ui};
+ const table=compile(path.join(rfqsDir,'matching-supplier-table.tsx'),local);
+ const drawer=compile(path.join(rfqsDir,'matching-supplier-drawer.tsx'),local);
+ const component=compile(path.join(rfqsDir,'matched-suppliers.tsx'),{...local,'./matching-supplier-table':table,'./matching-supplier-drawer':drawer});
  function expand(node){if(Array.isArray(node))return node.map(expand);if(!React.isValidElement(node))return node;if(typeof node.type==='function')return expand(node.type(node.props));return React.cloneElement(node,{},...React.Children.toArray(expand(node.props.children)));}
  const render=()=>{cursor=0;return expand(component.Matching({id:id||undefined,embedded}));};
- return{render,state,requests,writes,messages,store};
+ return{render,state,requests,writes,messages,store,confirms};
 }
 function nodes(node,out=[]){if(Array.isArray(node)){node.forEach(child=>nodes(child,out));return out;}if(!React.isValidElement(node))return out;out.push(node);nodes(node.props.children,out);return out;}
 const text=node=>React.isValidElement(node)?text(node.props.children):Array.isArray(node)?node.map(text).join(''):String(node??'');
 const find=(tree,type,label)=>nodes(tree).find(node=>node.type===type&&(text(node)===label||node.props['aria-label']===label));
-const tab=(tree,label)=>nodes(tree).find(node=>node.props.role==='tab'&&text(node)===label);
+const tabLabel=node=>text(React.Children.toArray(node.props.children)[0]);
+const tab=(tree,label)=>nodes(tree).find(node=>node.props.role==='tab'&&tabLabel(node)===label);
+const flush=async()=>{for(let i=0;i<5;i++)await new Promise(resolve=>setImmediate(resolve));};
+const statValues=tree=>nodes(tree).filter(node=>node.props.className==='statValue').map(text);
+/** Opens a supplier row's action menu and runs one of its items. */
+async function menuAction(v,supplier,item){
+ let tree=v.render();const trigger=find(tree,'button',`Actions: ${supplier}`);assert.ok(trigger,`actions menu for ${supplier}`);
+ trigger.props.onClick();tree=v.render();
+ const entries=nodes(tree).filter(node=>node.props.role==='menuitem');
+ const entry=entries.find(node=>text(node)===item);assert.ok(entry,`${item} in ${entries.map(text).join(', ')}`);
+ if(entry.props.onClick)entry.props.onClick();await flush();return v.render();
+}
+const menuItems=(v,supplier)=>{let tree=v.render();find(tree,'button',`Actions: ${supplier}`).props.onClick();tree=v.render();
+ const items=nodes(tree).filter(node=>node.props.role==='menuitem').map(text);find(tree,'button',`Actions: ${supplier}`).props.onClick();v.render();return items;};
 const markup=tree=>renderToStaticMarkup(tree);
 const results=(requests,fragment)=>requests.filter(route=>route?.startsWith('matching/')&&route.includes(fragment));
 
 test('default view: product matches first, six tabs, database counts, 10 per page with accurate range',()=>{
  const v=view({id:'r1'}),tree=v.render(),html=markup(tree);
  assert.equal(nodes(tree).filter(node=>node.type==='h1').length,1);assert.match(html,/Matched suppliers/);
- assert.deepEqual(nodes(tree).filter(node=>node.props.role==='tab').map(text),['Product Matches','Potential Suppliers','Total Results','Invitations','Quotations','Notifications']);
+ assert.deepEqual(nodes(tree).filter(node=>node.props.role==='tab').map(tabLabel),['Product Matches','Potential Suppliers','Total Results','Invitations','Quotations','Notifications']);
+ assert.equal(text(tab(tree,'Product Matches')),'Product Matches94','tabs show their database counts');
  assert.equal(tab(tree,'Product Matches').props['aria-selected'],true);
  // Summary statistics use backend database counts.
- const stats=nodes(tree).filter(node=>node.type==='dd').map(text);assert.deepEqual(stats,['94','36','130','2','1']);
+ assert.deepEqual(statValues(tree),['94','36','130','2','1']);
+ assert.match(html,/Buyer workspace/);assert.match(html,/aria-current="page"/);assert.match(html,/Compare quotations/);
  // Only the active tab is fetched and rendered.
  assert.ok(v.requests.includes('matching/rfqs/r1/results?limit=10&offset=0'));
  assert.equal(v.requests.filter(route=>route&&/quotations-summary|notifications|view=total|view=potential|invitation_limit/.test(route)).length,0);
@@ -106,13 +126,21 @@ test('server-side pagination, page size, search, filters and sort; matching engi
  assert.ok(v.requests.includes('matching/rfqs/r1/results?limit=20&offset=0&q=Acme'),'search resets to page one');
  const matchType=nodes(tree).find(node=>node.type==='select'&&nodes(node).some(option=>option.props.value==='exact'));
  matchType.props.onChange({target:{value:'exact'}});tree=v.render();
- nodes(tree).find(node=>node.type==='button'&&text(node).startsWith('More filters')).props.onClick();tree=v.render();
+ nodes(tree).find(node=>node.type==='button'&&text(node).startsWith('Filters')).props.onClick();tree=v.render();
+ assert.ok(nodes(tree).some(node=>node.type==='dialog'&&markup(node).includes('Advanced filters')),'advanced filters drawer');
  const discipline=nodes(tree).find(node=>node.type==='select'&&nodes(node).some(option=>text(option)==='All disciplines'));
  discipline.props.onChange({target:{value:'Electrical'}});tree=v.render();
  const sort=nodes(tree).find(node=>node.type==='select'&&nodes(node).some(option=>option.props.value==='name_desc'));
  sort.props.onChange({target:{value:'name'}});tree=v.render();
  assert.ok(v.requests.includes('matching/rfqs/r1/results?limit=20&offset=0&q=Acme&discipline=Electrical&match_type=exact&sort=name'));
- assert.match(markup(tree),/Clear/);
+ assert.match(markup(tree),/Clear filters/);
+ const chips=nodes(tree).filter(node=>node.type==='button'&&/^Remove filter: /.test(node.props['aria-label']||'')).map(node=>node.props['aria-label']);
+ assert.deepEqual(chips,['Remove filter: Search','Remove filter: Discipline','Remove filter: Match type'],'active filter chips');
+ nodes(tree).find(node=>node.props['aria-label']==='Remove filter: Match type').props.onClick();tree=v.render();
+ assert.ok(v.requests.includes('matching/rfqs/r1/results?limit=20&offset=0&q=Acme&discipline=Electrical&sort=name'),'removing a chip refetches page one');
+ const invitation=nodes(tree).find(node=>node.type==='select'&&nodes(node).some(option=>option.props.value==='not_invited'));
+ invitation.props.onChange({target:{value:'pending'}});tree=v.render();
+ assert.ok(v.requests.includes('matching/rfqs/r1/results?limit=20&offset=0&q=Acme&discipline=Electrical&invitation=pending&sort=name'),'invitation filter is server-side');
  for(const route of results(v.requests,'results?'))assert.match(route,/limit=(10|20|50)&/);
 });
 
@@ -138,24 +166,34 @@ test('potential suppliers: fallback notice and buyer-approved invitation only',a
   item_matches:[{item_id:'it1',line_number:1,rfq_description:'Copper cable 4mm',match_type:'subcategory',match_label:'Subcategory Match',supplier_product:'',evidence_source:'approved category capability',category:'Cables',location:'unknown',brand:'not_requested',availability_confirmed:false}]}],page_total:1};
  const v=view({id:'r1',data:potential});let tree=v.render();tab(tree,'Potential Suppliers').props.onClick();tree=v.render();let html=markup(tree);
  assert.match(html,/Subcategory Match/);assert.match(html,/Relevant supplier category found. Requested product availability is not confirmed./);
- assert.doesNotMatch(html,/data-strength="(exact|product)"/,'fallback rows are never labelled as product matches');
- await find(tree,'button','Invite').props.onClick();
+ assert.doesNotMatch(html,/data-type="(exact_product|fuzzy_product)"/,'fallback rows are never labelled as product matches');
+ assert.match(html,/Product availability not confirmed/);assert.match(html,/Not invited/);
+ await menuAction(v,'Category Holder','Send invitation');
+ assert.equal(v.confirms.length,1,'invitation is confirmed first');assert.match(v.confirms[0],/potential supplier/);
  assert.equal(v.writes[0].route,'matching/rfqs/r1/potential-invitations');assert.deepEqual(JSON.parse(v.writes[0].body),{supplier_org_ids:['s9']});
 });
 
-test('supplier row is compact with expandable matching reasons, profile link and favorite',async()=>{
+test('supplier row is compact with expandable details, details drawer, profile link and shortlist',async()=>{
  const v=view({id:'r1'});let tree=v.render();
  const rows=nodes(tree).filter(node=>node.type==='tr'&&node.props['data-recommended']!==undefined);
  assert.equal(rows.length,2);
- let html=markup(tree);assert.match(html,/Exact Product Match/);assert.match(html,/Copper cable 4mm/);assert.match(html,/Supplier product: Copper Cable 4 mm/);
- assert.match(html,/Riyadh/);assert.match(html,/Cables/);assert.match(html,/href="\/suppliers\/s1"/);
- assert.doesNotMatch(html,/Why this supplier matched/);
+ const headers=nodes(nodes(tree).find(node=>node.type==='thead')).filter(node=>node.type==='th').map(text).filter(Boolean);
+ assert.deepEqual(headers,['Details','Supplier','Matched product','Match type','Location coverage','Invitation status','Actions']);
+ let html=markup(tree);assert.match(html,/Exact Product Match/);assert.match(html,/Copper Cable 4 mm/);assert.match(html,/For: Copper cable 4mm/);
+ assert.match(html,/Riyadh/);assert.match(html,/Quotation received/);assert.match(html,/Shortlisted/);
+ assert.doesNotMatch(html,/Why this supplier matched|Brand not stated|Requested brand listed/,'category and brand stay in details');
  find(tree,'button','Matching details: Acme Materials').props.onClick();tree=v.render();html=markup(tree);
- assert.match(html,/Why this supplier matched/);assert.match(html,/Cable tray/);assert.match(html,/Fuzzy Product Match/);assert.match(html,/Saved price available/);
- const stars=nodes(tree).filter(node=>node.type==='button'&&/^(Save as favorite|Remove from favorites):/.test(node.props['aria-label']||''));
- assert.equal(stars.length,2);await stars[0].props.onClick();tree=v.render();
+ assert.match(html,/Why this supplier matched/);assert.match(html,/Cable tray/);assert.match(html,/Fuzzy Product Match/);assert.match(html,/Saved price available/);assert.match(html,/Cables/);
+ // The supplier name (or a row click) opens the details drawer.
+ nodes(tree).find(node=>node.type==='button'&&text(node)==='Acme Materials').props.onClick();tree=v.render();
+ const dialog=nodes(tree).find(node=>node.type==='dialog'&&node.props.id==='matching-supplier-details');html=markup(dialog);
+ for(const section of ['Company information','Matching reason','Matched RFQ items','Category and subcategory','Location coverage','Brand compatibility','Invitation history','Quotation status','Business contact'])assert.match(html,new RegExp(section),section);
+ assert.match(html,/href="\/suppliers\/s1"/);assert.match(html,/View supplier profile/);
+ assert.doesNotMatch(html,/1,150|unit price/i,'no internal pricing');
+ // Shortlist through the row actions menu.
+ await menuAction(v,'Acme Materials','Remove from shortlist');
  assert.equal(v.writes[0].method,'DELETE');assert.equal(v.writes[0].route,'organizations/buyer/favorites/s1');
- await find(tree,'button','Save as favorite: Acme Materials').props.onClick();assert.equal(v.writes[1].method,'PUT');
+ await menuAction(v,'Acme Materials','Shortlist supplier');assert.equal(v.writes[1].method,'PUT');
 });
 
 test('invitations tab: honest copy, paginated table, individual and selected bulk reminders, cooldown',async()=>{
@@ -169,6 +207,11 @@ test('invitations tab: honest copy, paginated table, individual and selected bul
  assert.deepEqual(JSON.parse(v.writes[0].body),{invitation_ids:['i2']});assert.equal(v.writes[0].route,'rfqs/r1/reminders');
  tree=v.render();await find(tree,'button','Send reminder').props.onClick();
  assert.deepEqual(JSON.parse(v.writes[1].body),{invitation_ids:['i2']});
+ assert.equal(v.confirms.length,0,'a single reminder needs no confirmation');await flush();
+ tree=v.render();await find(tree,'button','Remind all pending (1)').props.onClick();await flush();
+ assert.equal(v.confirms.length,1,'bulk reminders are confirmed');assert.equal(v.writes.length,3);
+ const declined=view({id:'r1',confirm:false});let dtree=declined.render();tab(dtree,'Invitations').props.onClick();dtree=declined.render();
+ await find(dtree,'button','Remind all pending (1)').props.onClick();await flush();assert.equal(declined.writes.length,0,'cancelled confirmation sends nothing');
  const cooled=view({id:'r1',cooldown:true});let ctree=cooled.render();tab(ctree,'Invitations').props.onClick();ctree=cooled.render();
  assert.ok(nodes(ctree).filter(node=>node.type==='input'&&node.props.type==='checkbox').every(node=>node.props.disabled));
  assert.equal(find(ctree,'button','Remind selected').props.disabled,true);
@@ -180,7 +223,7 @@ test('quotations tab: automatic and manual sub-tabs with reference, totals, view
  assert.match(html,/QT-AUTO01/);assert.match(html,/1,150.00 SAR/);assert.match(html,/2\/3 items/);
  assert.match(html,/href="\/app\/buyer\/quote\/q-auto-1"/);assert.match(html,/https:\/\/api.test\/quotations\/q-auto-1\/export.pdf\?lang=en/);
  assert.match(html,/href="\/app\/buyer\/compare\?rfq=r1"/);
- tab(tree,'Manual quotations0').props.onClick();tree=v.render();html=markup(tree);
+ tab(tree,'Manual quotations').props.onClick();tree=v.render();html=markup(tree);
  assert.match(html,/No manual quotations submitted yet/);assert.match(html,/Invited suppliers are preparing quotations/);
 });
 
@@ -197,12 +240,18 @@ test('notifications tab separates delivery groups and never treats invitations a
  await find(atree,'button','Retry').props.onClick();assert.equal(admin.writes[0].route,'notifications/admin/outbox/n2/retry');
 });
 
-test('RFQ selection resets every tab to its first page',()=>{
- const v=view();let tree=v.render();nodes(tree).find(node=>node.type==='select'&&node.props.id==='matching-rfq').props.onChange({target:{value:'r1'}});tree=v.render();
+test('searchable RFQ selector: server search, selection resets every tab to its first page',()=>{
+ const v=view();let tree=v.render();
+ const open=()=>{nodes(tree).find(node=>node.type==='button'&&node.props.id==='matching-rfq').props.onClick();tree=v.render();};
+ const pick=reference=>{nodes(tree).find(node=>node.props.role==='option'&&text(node).startsWith(reference)).props.onClick();tree=v.render();};
+ open();assert.match(markup(tree),/Server RFQ search and paging/);pick('RFQ-001');
+ assert.doesNotMatch(markup(tree),/Server RFQ search and paging/,'picker closes after selection');
  find(tree,'button','Next page').props.onClick();tree=v.render();
- nodes(tree).find(node=>node.type==='select'&&node.props.id==='matching-rfq').props.onChange({target:{value:'r2'}});tree=v.render();
+ open();pick('RFQ-002');
  assert.ok(v.requests.includes('rfqs/r2'));assert.ok(v.requests.includes('matching/rfqs/r2/results?limit=10&offset=0'));
- const html=markup(tree);assert.match(html,/Project Beta/);assert.match(html,/Jeddah/);assert.match(html,/15 M/);assert.match(html,/Server RFQ search and paging/);
+ const html=markup(tree);assert.match(html,/Project Beta/);assert.match(html,/Jeddah/);assert.match(html,/15 M/);assert.match(html,/RFQ-002/);
+ for(const label of ['Delivery location','Discipline','Category','Total requested quantity'])assert.match(html,new RegExp(label));
+ assert.match(html,/href="\/app\/buyer\/rfqs\/r2"/);assert.match(html,/href="\/app\/buyer\/rfqs\/r2\?edit=1"/);
 });
 
 test('statuses follow evidence; inconsistent results are flagged',()=>{
@@ -221,7 +270,8 @@ test('Arabic uses translated labels, original supplier names and RTL; embedded v
  assert.match(html,/dir="rtl"/);assert.ok(html.includes(copy.matchingArabic['Matched suppliers']));assert.ok(html.includes(copy.matchingArabic['Product Matches']));
  assert.match(html,/Acme Materials/);assert.doesNotMatch(html,/\?{3}/);
  const embedded=view({id:'r1',embedded:true}).render();const markupEmbedded=markup(embedded);
- assert.doesNotMatch(markupEmbedded,/matching-rfq|Find another RFQ/);assert.equal(nodes(embedded).filter(node=>node.type==='h1').length,0);
+ assert.doesNotMatch(markupEmbedded,/id="matching-rfq"|Find another RFQ|Breadcrumb/);
+ for(const label of ['Product Matches','Potential Suppliers','Invitation status','Location coverage','Exact delivery location match','Send invitation','Advanced filters'])assert.ok(copy.matchingArabic[label],`Arabic for ${label}`);assert.equal(nodes(embedded).filter(node=>node.type==='h1').length,0);
 });
 
 test('model: query paths send only active filters and page ranges are exact',()=>{
@@ -261,4 +311,95 @@ test('invalid delivery city is flagged for correction and unconfirmed request wo
  find(tree,'button','Matching details: Acme Materials').props.onClick();tree=v.render();html=markup(tree);
  assert.match(html,/Not found in any supplier product data; confirm in the quotation: anc/);
  assert.doesNotMatch(markup(view({id:'r1'}).render()),/Delivery city needs correction/);
+});
+
+test('statistic cards are clickable, use API values and open their tab lazily',()=>{
+ const v=view({id:'r1'});let tree=v.render();
+ const cards=nodes(tree).filter(node=>node.props.className==='statCard');
+ assert.equal(cards.length,5);
+ assert.deepEqual(cards.map(node=>text(nodes(node).find(child=>child.props.className==='statLabel'))),['Product Matches','Potential Suppliers','Total Results','Invitations','Quotations Received']);
+ cards[3].props.onClick();tree=v.render();
+ assert.equal(tab(tree,'Invitations').props['aria-selected'],true);
+ assert.ok(v.requests.includes('matching/rfqs/r1/results?limit=1&offset=0&invitation_limit=10&invitation_offset=0'));
+ const other=view({id:'r1',data:{...fixture,product_matches:7,potential_suppliers:0,total_results:7,invited_suppliers:0,quotations_received:0}});
+ const otree=other.render();assert.deepEqual(statValues(otree),['7','0','7','0','0'],'never hardcoded');
+ assert.match(markup(otree),/aria-disabled="true"[^>]*>Compare quotations/,'compare is disabled without quotations');
+});
+
+test('row actions follow supplier status and viewer permissions',()=>{
+ const base={id:'x',supplier_org_id:'sx',supplier_name:'X',status:'eligible',item_matches:[]};
+ const all={shortlist:true,invite:true,remind:true};
+ assert.deepEqual([...model.allowedActions(base,all)],['details','shortlist']);
+ assert.deepEqual([...model.allowedActions({...base,profile_url:'/suppliers/sx'},all)],['details','profile','shortlist']);
+ assert.ok(!model.allowedActions(base,all).includes('invite'),'product matches are not manually invited here');
+ assert.ok(model.allowedActions({...base,status:'potential'},all).includes('invite'));
+ assert.ok(!model.allowedActions({...base,status:'potential'},{...all,invite:false}).includes('invite'),'admins and closed RFQs cannot invite');
+ assert.ok(!model.allowedActions({...base,status:'potential',invitation_status:'invited',invitation_id:'i'},all).includes('invite'),'no duplicate invitation');
+ assert.ok(model.allowedActions({...base,invitation_status:'invited',invitation_id:'i'},all).includes('remind'));
+ assert.ok(!model.allowedActions({...base,invitation_status:'invited',invitation_id:'i'},{...all,remind:false}).includes('remind'));
+ assert.ok(!model.allowedActions({...base,invitation_status:'declined',invitation_id:'i'},all).includes('remind'));
+ assert.ok(!model.allowedActions({...base,invitation_status:'accepted',invitation_id:'i',quotation_status:'submitted',quotation_id:'q'},all).includes('remind'),'no reminder after a quotation');
+ assert.ok(model.allowedActions({...base,quotation_id:'q',quotation_status:'submitted'},all).includes('quotation'));
+ const v=view({id:'r1'});
+ assert.deepEqual(menuItems(v,'Acme Materials'),['View details','View supplier profile','Remove from shortlist']);
+ const admin=view({id:'r1',admin:true,data:{...fixture,matches:[{...fixture.matches[0],status:'potential',invitation_status:null,quotation_status:null}]}});
+ assert.ok(!menuItems(admin,'Acme Materials').includes('Send invitation'),'administrators never invite potential suppliers');
+});
+
+test('row reminder and view quotation use the recorded invitation and submitted quotation',async()=>{
+ const data=structuredClone(fixture);
+ Object.assign(data.matches[1],{invitation_status:'invited',invitation_id:'i2',quotation_status:null});
+ Object.assign(data.matches[0],{quotation_id:'q-auto-1'});
+ const v=view({id:'r1',data});
+ let tree=await menuAction(v,'Category Supplier','Send reminder');
+ assert.equal(v.writes[0].route,'rfqs/r1/reminders');assert.deepEqual(JSON.parse(v.writes[0].body),{invitation_ids:['i2']});
+ find(tree,'button','Actions: Acme Materials').props.onClick();tree=v.render();
+ const link=nodes(tree).find(node=>node.props.role==='menuitem'&&text(node)==='View quotation');
+ assert.equal(link.props.href,'/app/buyer/quote/q-auto-1');
+});
+
+test('bulk invitation of potential suppliers is confirmed and limited to uninvited rows',async()=>{
+ const rows=[{id:'p1',supplier_org_id:'sp1',supplier_name:'Potential One',status:'potential',item_matches:[]},
+  {id:'p2',supplier_org_id:'sp2',supplier_name:'Potential Two',status:'potential',item_matches:[]},
+  {id:'p3',supplier_org_id:'sp3',supplier_name:'Already Invited',status:'potential',invitation_status:'invited',invitation_id:'i3',item_matches:[]}];
+ for(const confirm of [false,true]){
+  const v=view({id:'r1',confirm,data:{...fixture,matches:rows}});let tree=v.render();tab(tree,'Potential Suppliers').props.onClick();tree=v.render();
+  const boxes=nodes(tree).filter(node=>node.type==='input'&&node.props.type==='checkbox'&&/^Select (Potential|Already)/.test(node.props['aria-label']||''));
+  assert.deepEqual(boxes.map(node=>node.props['aria-label']),['Select Potential One','Select Potential Two'],'invited suppliers cannot be selected');
+  nodes(tree).find(node=>node.props['aria-label']==='Select all potential suppliers on this page').props.onChange({target:{checked:true}});tree=v.render();
+  await find(tree,'button','Invite selected (2)').props.onClick();await flush();
+  assert.equal(v.confirms.length,1);assert.match(v.confirms[0],/2 potential suppliers/);
+  if(confirm)assert.deepEqual(JSON.parse(v.writes[0].body),{supplier_org_ids:['sp1','sp2']});
+  else assert.equal(v.writes.length,0,'nothing is sent when the buyer cancels');
+ }
+});
+
+test('location coverage distinguishes exact city, other cities and unspecified coverage',()=>{
+ const row=(lines,extra={})=>({status:'eligible',item_matches:lines.map(location=>({location})),...extra});
+ assert.equal(model.locationCoverage(row(['covered']),'Riyadh'),'exact');
+ assert.equal(model.locationCoverage(row([],{service_locations:['riyadh ']}),'Riyadh'),'exact');
+ assert.equal(model.locationCoverage(row(['not_covered']),'Riyadh'),'other_cities');
+ assert.equal(model.locationCoverage(row([],{service_locations:['Jeddah']}),'Riyadh'),'other_cities');
+ assert.equal(model.locationCoverage(row(['unknown']),'Riyadh'),'unspecified');
+ assert.equal(model.locationCoverage(row([]),''),'no_city');
+ assert.equal(model.locationCoverage(row(['invalid_city']),'Steel pipe'),'city_issue');
+ assert.equal(model.locationCoverage(row(['country_conflict']),'Riyadh'),'country');
+ assert.equal(model.invitationKey({invitation_status:'invited'}),'pending');
+ assert.equal(model.invitationKey({invitation_status:'accepted',quotation_status:'submitted'}),'quoted');
+ assert.equal(model.invitationKey({}),'not_invited');
+ assert.equal(model.companyInitials('Acme Materials Trading'),'AM');assert.equal(model.companyInitials(''),'—');
+});
+
+test('details drawer shows only published contact details and honest invitation history',()=>{
+ const data=structuredClone(fixture);
+ Object.assign(data.matches[0],{business_email:'sales@acme.test',business_phone:'+966500000000',website:'acme.test',description:'Cables and trays',invited_at:'2026-11-01T10:00:00Z',reminder_count:2});
+ const v=view({id:'r1',data});let tree=v.render();
+ nodes(tree).find(node=>node.type==='button'&&text(node)==='Acme Materials').props.onClick();tree=v.render();
+ const html=markup(nodes(tree).find(node=>node.type==='dialog'&&node.props.id==='matching-supplier-details'));
+ assert.match(html,/mailto:sales@acme.test/);assert.match(html,/https:\/\/acme.test/);assert.match(html,/Cables and trays/);
+ assert.match(html,/Reminders sent/);assert.match(html,/Email<\/dt><dd>Delivered/);assert.match(html,/SMS<\/dt><dd>Accepted by provider/);
+ assert.match(html,/A recorded invitation does not confirm email or SMS delivery/);
+ const quiet=view({id:'r1'});let qtree=quiet.render();
+ nodes(qtree).find(node=>node.type==='button'&&text(node)==='Category Supplier').props.onClick();qtree=quiet.render();
+ assert.match(markup(qtree),/No public business contact published/);
 });

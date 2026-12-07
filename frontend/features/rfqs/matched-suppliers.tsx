@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import Link from 'next/link';
 import {
-  IconAdjustmentsHorizontal, IconArrowUpRight, IconChevronDown, IconCircleCheck, IconMapPin, IconRefresh, IconSearch,
-  IconStar, IconStarFilled, IconX,
+  IconArrowUpRight, IconChevronRight, IconFileInvoice, IconListDetails, IconMailForward, IconPackage, IconPencil, IconRefresh,
+  IconSearch, IconSelector, IconUsersGroup,
 } from '@tabler/icons-react';
 import { api, json } from '@/lib/api/client';
 import { useApi } from '@/lib/api/use-api';
@@ -12,261 +12,84 @@ import { useServerList } from '@/features/shared/server-list';
 import type { Schemas } from '@/lib/api/generated/schema';
 import { useSession } from '@/features/auth/session';
 import { State } from '@/features/shared/ui';
-import { Button } from '@/components/ui/button';
+import { adminConfirm } from '@/features/shared/admin-confirm';
 import { useLocale } from '@/lib/locale';
 import { useToast } from '@/features/shared/toast';
 import {
-  activeFilterCount, bestMatchType, deliveryLabel, eligibilityReason, emptySupplierQuery, FALLBACK_NOTICE, initialViews,
-  invitationResultsPath, isPotential, isProductMatch, isSubmitted, isSupplierView, MATCH_LABELS, matchingState,
-  notificationsPath, supplierResultsPath, TABS, toTab,
-  type Match, type SupplierQuery, type SupplierView, type Tab, type ViewState,
+  initialViews, invitationResultsPath, isSubmitted, isSupplierView, matchingState, NOTIFICATION_GROUPS, notificationsPath,
+  supplierResultsPath, TABS, toTab, type Match, type SupplierAction, type SupplierQuery, type SupplierView, type Tab, type ViewState,
 } from './matching-model';
 import styles from './matched-suppliers.module.css';
 import { matchingArabic } from './matching-copy';
 import { AdminMatchingDiagnostics } from './admin-matching-diagnostics';
 import {
-  EmptyRow, ErrorRow, InvitationsPanel, NotificationsPanel, Pager, QuotationsPanel, SkeletonRows,
+  formatDate, InvitationsPanel, NotificationsPanel, QuotationsPanel,
   type NotificationRecord, type NotificationRecords, type QuotationsSummary, type Translate,
 } from './matching-panels';
+import { SupplierPanel } from './matching-supplier-table';
+import { Sheet, type ActionContext } from './matching-ui';
+import { SupplierActionsBar, SupplierDetails } from './matching-supplier-drawer';
 
 type Favorite = { supplier_org_id: string; name: string; profile_url?: string | null };
 type MatchResults = Schemas['MatchResults'];
+type RfqRow = Schemas['RFQOut'];
 
 const TAB_LABELS: Record<Tab, string> = {
   product: 'Product Matches', potential: 'Potential Suppliers', total: 'Total Results',
   invitations: 'Invitations', quotations: 'Quotations', notifications: 'Notifications',
 };
-// Server-side match_type filter values (strongest saved evidence per supplier).
-const MATCH_TYPES: Record<string, string> = {
-  exact: 'Exact Product Match', product: 'Fuzzy Product Match', capability: 'Subcategory Match', broad: 'Main Category Match',
-};
-const STRENGTH: Record<string, string> = { exact_product: 'exact', fuzzy_product: 'product', subcategory: 'capability', main_category: 'broad' };
-const LOCATION_LABELS: Record<string, string> = {
-  covered: 'Delivery city covered', not_covered: 'Serves other cities', unknown: 'Coverage not stated',
-  not_specified: 'Delivery city not specified', invalid_city: 'Delivery city needs correction', country_conflict: 'Different country',
-};
-const BRAND_LABELS: Record<string, string> = {
-  confirmed: 'Requested brand listed', conflict: 'Different brands listed', unconfirmed: 'Brand not stated', not_requested: 'No brand requested',
-};
-const SORTS: Record<string, string> = { relevance: 'Best match', score: 'Match score', name: 'Name A–Z', name_desc: 'Name Z–A' };
+const STAT_CARDS: { tab: Tab; label: string; hint: string; icon: typeof IconPackage; value: (data: MatchResults) => number | null | undefined }[] = [
+  { tab: 'product', label: 'Product Matches', hint: 'List a requested product', icon: IconPackage, value: data => data.product_matches },
+  { tab: 'potential', label: 'Potential Suppliers', hint: 'Relevant category only', icon: IconUsersGroup, value: data => data.potential_suppliers },
+  { tab: 'total', label: 'Total Results', hint: 'Product and potential', icon: IconListDetails, value: data => data.total_results },
+  { tab: 'invitations', label: 'Invitations', hint: 'Recorded for this RFQ', icon: IconMailForward, value: data => data.invited_suppliers },
+  { tab: 'quotations', label: 'Quotations Received', hint: 'Submitted by suppliers', icon: IconFileInvoice, value: data => data.quotations_received },
+];
+const EDITABLE = ['draft', 'published', 'collecting_quotes'];
 
-function reasonText(match: Match, tr: Translate) {
-  const reasons: Record<string, string> = {
-    location: tr('Delivery location not covered'), verification: tr('Company verification required'),
-    approval: tr('Capability approval pending'), inactive: tr('Supplier is currently inactive'),
-    capability: tr('Required material capability not found'), coverage: tr('Delivery coverage unconfirmed'),
-    brand: tr('Mandatory brand not confirmed in saved supplier data'), broad_category: tr('Category capability only — product evidence required'),
-    qualifications: tr('Required project qualifications missing'), rejected: tr('Capability was not approved'),
-    requirements: tr('Does not meet all RFQ requirements'),
-  };
-  return reasons[eligibilityReason(match)] || tr('Does not meet all RFQ requirements');
-}
-
-function SupplierRow({ match, city, favorite, toggle, expanded, onExpand, invite, tr }: {
-  match: Match; city?: string; favorite: boolean; toggle: (id: string, saved: boolean) => Promise<void>;
-  expanded: boolean; onExpand: () => void; invite?: (match: Match) => Promise<void>; tr: Translate;
+/** Searchable RFQ selector: search and paging run on the server through useServerList. */
+function RfqPicker({ list, currentId, current, choose, tr, t }: {
+  list: ReturnType<typeof useServerList<RfqRow>>; currentId: string; current?: Pick<RfqRow, 'reference' | 'project_name' | 'title'>;
+  choose: (id: string) => void; tr: Translate; t: Translate;
 }) {
-  const [busy, setBusy] = useState(false);
-  const product = isProductMatch(match);
-  const potential = isPotential(match);
-  const lines = match.item_matches || [];
-  const first = lines.find(line => line.availability_confirmed) || lines[0];
-  const type = bestMatchType(match);
-  const location = first?.location || (match.service_coverage_status === 'covered' ? 'covered' : undefined);
-  const coverage = location === 'covered' ? { tone: 'positive', text: city || tr('Covered') }
-    : location === 'not_covered' || location === 'country_conflict' ? { tone: 'warning', text: tr(LOCATION_LABELS[location]) }
-    : { tone: 'neutral', text: match.service_locations?.[0] || tr(LOCATION_LABELS[location || 'unknown'] || 'Coverage not stated') };
-  const brandStatus = lines.map(line => line.brand).find(value => value && value !== 'not_requested') || 'not_requested';
-  const invitation = match.invitation_status === 'accepted' ? tr('Accepted') : match.invitation_status === 'declined' ? tr('Declined')
-    : match.invitation_status ? tr('Invited') : tr('Not invited');
-  const category = first?.category || match.matched_categories?.[0] || '';
-  const detailsId = `match-details-${match.id}`;
-  const name = match.supplier_name || tr('Supplier profile');
-  return <>
-    <tr className={styles.supplierRow} data-expanded={expanded} data-recommended={product}>
-      <td className={styles.expandCol}><button type="button" className={styles.expand} aria-expanded={expanded} aria-controls={detailsId}
-        aria-label={`${tr('Matching details')}: ${name}`} onClick={onExpand}><IconChevronDown size={16}/></button></td>
-      <td><span className={styles.supplierName}>
-        {match.profile_url ? <Link href={match.profile_url}>{name}</Link> : <span>{name}</span>}
-        {match.verification_status === 'verified'
-          ? <span className={styles.verified} title={tr('Verified company')}><IconCircleCheck size={13}/><span>{tr('Verified')}</span></span>
-          : <span className={styles.unverified}>{tr('Verification pending')}</span>}
-      </span></td>
-      <td className={styles.hideSm}><span className={styles.stack}>
-        <span className={styles.product} title={first?.rfq_description}>{first?.rfq_description || '—'}</span>
-        <small className={styles.muted} title={first?.supplier_product || undefined}>
-          {first?.supplier_product ? `${tr('Supplier product')}: ${first.supplier_product}` : tr('Product availability not confirmed')}</small>
-      </span></td>
-      <td>{type ? <span className={styles.tag} data-strength={STRENGTH[type]}>{tr(MATCH_LABELS[type])}</span>
-        : <span className={styles.tag} data-strength="ineligible" title={reasonText(match, tr)}>{tr('Not eligible')}</span>}</td>
-      <td className={styles.hideMd}>{category || '—'}</td>
-      <td className={styles.num}>{lines.filter(line => product ? line.availability_confirmed : true).length || match.matched_item_count || 0}</td>
-      <td className={styles.hideSm}><span className={styles.coverage} data-tone={coverage.tone}><IconMapPin size={13}/>{coverage.text}</span></td>
-      <td className={styles.hideMd}>{tr(BRAND_LABELS[brandStatus] || 'Brand not stated')}</td>
-      <td className={styles.hideMd}>{invitation}</td>
-      <td className={styles.actionCol}><div className={styles.rowActions}>
-        {potential && invite && !match.invitation_status && <button type="button" className={styles.textLink} disabled={busy}
-          onClick={async () => { setBusy(true); try { await invite(match); } finally { setBusy(false); } }}>{tr('Invite')}</button>}
-        {match.profile_url && <Link className={styles.textLink} href={match.profile_url} aria-label={`${tr('View profile')}: ${name}`}>{tr('Profile')}<IconArrowUpRight size={13} className={styles.flip}/></Link>}
-        <button type="button" className={styles.favorite} disabled={busy}
-          aria-label={`${favorite ? tr('Remove from favorites') : tr('Save as favorite')}: ${match.supplier_name}`}
-          aria-pressed={favorite} onClick={async () => { setBusy(true); try { await toggle(match.supplier_org_id, favorite); } finally { setBusy(false); } }}>
-          {favorite ? <IconStarFilled size={16}/> : <IconStar size={16}/>}</button>
-      </div></td>
-    </tr>
-    {expanded && <tr className={styles.detailsRow} id={detailsId}><td colSpan={10}><div className={styles.details}>
-      <div>
-        <h4>{product ? tr('Why this supplier matched') : potential ? tr('Why this supplier is a potential supplier') : tr('Why this supplier is not eligible')}</h4>
-        {lines.length ? <ul className={styles.matchedItems} aria-label={tr('Matched RFQ items')}>
-          {lines.map(line => <li key={line.item_id}>
-            <span>{line.line_number ? `${line.line_number}. ` : ''}{line.rfq_description}</span>
-            <small>{[tr(line.match_label), line.supplier_product ? `${tr('Supplier product')}: ${line.supplier_product}` : null,
-              line.supplier_product ? line.evidence_source : null, line.category].filter(Boolean).join(' › ')}</small>
-            {line.unconfirmed_terms && <small>{tr('Not found in any supplier product data; confirm in the quotation')}: {line.unconfirmed_terms}</small>}
-            {!line.availability_confirmed && <small>{tr(FALLBACK_NOTICE)}{line.related_product ? ` ${tr('Related listing')}: ${line.related_product}` : ''}</small>}
-          </li>)}
-        </ul> : <p className={styles.reason}>{reasonText(match, tr)}</p>}
-        {product && <p className={styles.muted}>{tr('Technical compliance is not confirmed by this match; review specifications in the quotation.')}</p>}
-        {potential && <p className={styles.muted}>{tr('Potential suppliers are never invited automatically. Invite only after reviewing the supplier.')}</p>}
-        {match.invitation_review_required && <p className={styles.muted}>{tr('Earlier invitation retained; current eligibility needs review.')}</p>}
-      </div>
-      <dl className={styles.facts}>
-        <div><dt>{tr('Matched RFQ items')}</dt><dd>{lines.length || match.matched_item_count || 0}</dd></div>
-        <div><dt>{tr('Pricing')}</dt><dd>{match.saved_price_available ? tr('Saved price available') : tr('Manual pricing required')}</dd></div>
-        <div><dt>{tr('Service locations')}</dt><dd>{match.service_locations?.length ? match.service_locations.join(', ') : '—'}</dd></div>
-        <div><dt>{tr('Brand')}</dt><dd>{tr(BRAND_LABELS[brandStatus] || 'Brand not stated')}{lines.find(line => line.brand_requested)?.brand_requested ? ` (${lines.find(line => line.brand_requested)?.brand_requested})` : ''}</dd></div>
-        {match.invitation_status && <div><dt>{tr('Delivery')}</dt><dd>{tr('Email')}: {tr(deliveryLabel(match.email_status))} · {tr('SMS')}: {tr(deliveryLabel(match.sms_status))}</dd></div>}
-        <div><dt>{tr('Quotation')}</dt><dd>{match.quotation_status ? tr(match.quotation_status) : tr('Not submitted')}</dd></div>
-      </dl>
-    </div></td></tr>}
-  </>;
-}
-
-function SupplierToolbar({ query, setQuery, options, tr }: {
-  query: SupplierQuery; setQuery: (next: Partial<SupplierQuery>) => void; options?: MatchResults['filter_options']; tr: Translate;
-}) {
-  const [draft, setDraft] = useState(query.q);
-  const [location, setLocation] = useState(query.location);
-  const [brand, setBrand] = useState(query.brand);
-  const [open, setOpen] = useState(() => activeFilterCount(query) > 0);
-  // Text inputs commit after a short pause so typing does not send a request per keystroke.
-  useEffect(() => { setDraft(query.q); }, [query.q]);
-  useEffect(() => { setLocation(query.location); }, [query.location]);
-  useEffect(() => { setBrand(query.brand); }, [query.brand]);
+  const [open, setOpen] = useState(false);
+  const wrap = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
-    if (draft.trim() === query.q && location.trim() === query.location && brand.trim() === query.brand) return;
-    const timer = window.setTimeout(() => setQuery({ q: draft.trim(), location: location.trim(), brand: brand.trim() }), 400);
-    return () => window.clearTimeout(timer);
-  }, [draft, location, brand, query.q, query.location, query.brand]); // eslint-disable-line react-hooks/exhaustive-deps
-  const filters = activeFilterCount(query);
-  const subcategories = (options?.subcategories || []).filter(sub => !query.main_category_id || sub.parent_id === query.main_category_id);
-  return <div className={styles.filterBar}>
-    <div className={styles.filterRow}>
-      <label className={styles.search}><IconSearch size={15} aria-hidden="true"/><span className={styles.srOnly}>{tr('Search suppliers')}</span>
-        <input type="search" value={draft} maxLength={120} placeholder={tr('Search supplier name')} onChange={event => setDraft(event.target.value)}
-          onKeyDown={event => { if (event.key === 'Enter') setQuery({ q: draft.trim() }); }}/></label>
-      <label className={styles.inlineField}><span className={styles.srOnly}>{tr('Match type')}</span>
-        <select value={query.match_type} onChange={event => setQuery({ match_type: event.target.value })}>
-          <option value="">{tr('All match types')}</option>
-          {Object.entries(MATCH_TYPES).map(([key, label]) => <option key={key} value={key}>{tr(label)}</option>)}
-        </select></label>
-      <label className={styles.inlineField}><span className={styles.srOnly}>{tr('Quotation availability')}</span>
-        <select value={query.quotation} onChange={event => setQuery({ quotation: event.target.value })}>
-          <option value="">{tr('Any quotation status')}</option>
-          <option value="received">{tr('Quotation received')}</option><option value="saved_price">{tr('Saved price available')}</option>
-          <option value="manual">{tr('Manual pricing required')}</option>
-        </select></label>
-      <label className={styles.inlineField}><span className={styles.srOnly}>{tr('Sort by')}</span>
-        <select value={query.sort} onChange={event => setQuery({ sort: event.target.value })}>
-          {Object.entries(SORTS).map(([key, label]) => <option key={key} value={key}>{tr(label)}</option>)}
-        </select></label>
-      <button type="button" className={styles.filterToggle} aria-expanded={open} onClick={() => setOpen(value => !value)}>
-        <IconAdjustmentsHorizontal size={15}/>{tr('More filters')}{filters > 0 && <span className={styles.count}>{filters}</span>}</button>
-      {(filters > 0 || query.q) && <button type="button" className={styles.clear} onClick={() => setQuery({ ...emptySupplierQuery(), sort: query.sort, limit: query.limit })}>
-        <IconX size={13}/>{tr('Clear')}</button>}
-    </div>
-    {open && <div className={styles.filterRow} role="group" aria-label={tr('Supplier filters')}>
-      <label className={styles.inlineField}><span className={styles.srOnly}>{tr('Discipline')}</span>
-        <select value={query.discipline} onChange={event => setQuery({ discipline: event.target.value })}>
-          <option value="">{tr('All disciplines')}</option>{(options?.disciplines || []).map(name => <option key={name} value={name}>{name}</option>)}
-        </select></label>
-      <label className={styles.inlineField}><span className={styles.srOnly}>{tr('Main category')}</span>
-        <select value={query.main_category_id} onChange={event => setQuery({ main_category_id: event.target.value, subcategory_id: '' })}>
-          <option value="">{tr('All main categories')}</option>{(options?.main_categories || []).map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
-        </select></label>
-      <label className={styles.inlineField}><span className={styles.srOnly}>{tr('Sub category')}</span>
-        <select value={query.subcategory_id} onChange={event => setQuery({ subcategory_id: event.target.value })}>
-          <option value="">{tr('All sub categories')}</option>{subcategories.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
-        </select></label>
-      <label className={styles.textField}><span className={styles.srOnly}>{tr('Location')}</span>
-        <input value={location} maxLength={100} placeholder={tr('Location')} onChange={event => setLocation(event.target.value)}/></label>
-      <label className={styles.textField}><span className={styles.srOnly}>{tr('Brand')}</span>
-        <input value={brand} maxLength={100} placeholder={tr('Brand')} onChange={event => setBrand(event.target.value)}/></label>
-    </div>}
-  </div>;
-}
-
-function ItemOutcomes({ rows, tr }: { rows?: MatchResults['item_summaries']; tr: Translate }) {
-  if (!rows?.length) return null;
-  const stage: Record<string, string> = {
-    product: 'Product match', subcategory: 'Subcategory fallback', main_category: 'Main category fallback', no_match: 'No match',
+    if (!open) return;
+    wrap.current?.querySelector<HTMLInputElement>('input[type="search"]')?.focus();
+    const outside = (event: Event) => { if (!wrap.current?.contains(event.target as Node)) setOpen(false); };
+    document.addEventListener('pointerdown', outside);
+    return () => document.removeEventListener('pointerdown', outside);
+  }, [open]);
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (!open) return;
+    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setOpen(false); wrap.current?.querySelector<HTMLButtonElement>('button')?.focus(); return; }
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    const options = [...(wrap.current?.querySelectorAll<HTMLElement>('[role="option"]') || [])];
+    if (!options.length) return;
+    event.preventDefault();
+    const index = options.indexOf(document.activeElement as HTMLElement);
+    options[(index + (event.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length].focus();
   };
-  return <details className={styles.note} open={rows.some(row => row.stage !== 'product') && rows.length <= 5}>
-    <summary>{tr('Matching outcome per RFQ item')}</summary>
-    <ul className={styles.matchedItems}>
-      {rows.map(row => <li key={row.item_id}><span>{row.line_number ? `${row.line_number}. ` : ''}{row.description} — {tr(stage[row.stage])}</span>
-        <small>{row.explanation}</small></li>)}
-    </ul>
-  </details>;
-}
-
-function SupplierPanel({ view, query, setQuery, result, city, saved, toggleFavorite, invite, busyMatching, tr, arabic }: {
-  view: SupplierView; query: SupplierQuery; setQuery: (next: Partial<SupplierQuery>) => void;
-  result: { data?: MatchResults; loading: boolean; fetching: boolean; error?: Error; reload: () => void };
-  city?: string; saved: (id: string) => boolean; toggleFavorite: (id: string, saved: boolean) => Promise<void>;
-  invite?: (match: Match) => Promise<void>; busyMatching: boolean; tr: Translate; arabic: boolean;
-}) {
-  const [expanded, setExpanded] = useState('');
-  const data = result.data;
-  const rows = data?.matches || [];
-  const total = data?.page_total ?? (view === 'product' ? data?.product_matches : view === 'potential' ? data?.potential_suppliers : data?.total_results) ?? 0;
-  const filtered = activeFilterCount(query) > 0 || !!query.q;
-  const columns = 10;
-  const nameSort = query.sort === 'name' ? 'ascending' : query.sort === 'name_desc' ? 'descending' : 'none';
-  const empty = view === 'product' ? tr('No supplier lists the requested products in its own product data.')
-    : view === 'potential' ? tr('No potential suppliers: category fallback was not needed or found no supplier.')
-    : tr('No supplier results recorded yet.');
-  return <div className={styles.panelBody}>
-    <SupplierToolbar query={query} setQuery={setQuery} options={data?.filter_options} tr={tr}/>
-    {view === 'product' && <ItemOutcomes rows={data?.item_summaries} tr={tr}/>}
-    {view === 'potential' && <p className={styles.note}>{tr(FALLBACK_NOTICE)} {tr('Potential suppliers hold a relevant category but do not list the requested product. They are never invited automatically.')}</p>}
-    {view === 'total' && <p className={styles.note}>{tr('Total results combine product matches and potential suppliers. Only product matches are invited automatically.')}</p>}
-    <div className={styles.tableWrap} data-busy={result.fetching && !!data} aria-busy={result.fetching}>
-      <table className={styles.table}>
-        <caption className={styles.srOnly}>{tr(TAB_LABELS[view])}</caption>
-        <thead><tr>
-          <th scope="col" className={styles.expandCol}><span className={styles.srOnly}>{tr('Details')}</span></th>
-          <th scope="col" aria-sort={nameSort}><button type="button" className={styles.sortButton}
-            onClick={() => setQuery({ sort: query.sort === 'name' ? 'name_desc' : 'name' })}>{tr('Supplier')}<IconChevronDown size={13} data-dir={nameSort}/></button></th>
-          <th scope="col" className={styles.hideSm}>{tr('Matched RFQ item / supplier product')}</th><th scope="col">{tr('Match type')}</th>
-          <th scope="col" className={styles.hideMd}>{tr('Category')}</th><th scope="col" className={styles.num}>{tr('Items')}</th>
-          <th scope="col" className={styles.hideSm}>{tr('Location')}</th><th scope="col" className={styles.hideMd}>{tr('Brand')}</th>
-          <th scope="col" className={styles.hideMd}>{tr('Invitation')}</th><th scope="col" className={styles.actionCol}><span className={styles.srOnly}>{tr('Actions')}</span></th>
-        </tr></thead>
-        <tbody>
-          {result.error && !data ? <ErrorRow error={result.error} retry={result.reload} columns={columns} tr={tr}/>
-            : result.loading && !data ? <SkeletonRows rows={query.limit} columns={columns}/>
-            : !rows.length ? <EmptyRow columns={columns}>{filtered ? <><strong>{tr('No suppliers match these filters.')}</strong>
-              <button type="button" className={styles.textLink} onClick={() => setQuery({ ...emptySupplierQuery(), sort: query.sort, limit: query.limit })}>{tr('Clear filters')}</button></>
-              : busyMatching ? tr('Matching is underway. Suppliers will appear here.')
-              : view === 'product' ? <>{empty} {data?.explanation}</> : empty}</EmptyRow>
-            : rows.map(match => <SupplierRow key={match.id} match={match} city={city} favorite={saved(match.supplier_org_id)} toggle={toggleFavorite}
-              invite={invite} expanded={expanded === match.id} onExpand={() => setExpanded(value => value === match.id ? '' : match.id)} tr={tr}/>)}
-        </tbody>
-      </table>
-    </div>
-    <Pager offset={query.offset} limit={query.limit} total={total} noun="suppliers" label={tr(`${TAB_LABELS[view]} pages`)}
-      busy={result.fetching} onChange={page => setQuery(page)} tr={tr} arabic={arabic}/>
+  return <div className={styles.picker} ref={wrap} onKeyDown={onKeyDown}>
+    <button type="button" id="matching-rfq" className={styles.pickerButton} aria-haspopup="listbox" aria-expanded={open}
+      aria-controls="matching-rfq-list" onClick={() => setOpen(value => !value)}>
+      <IconSearch size={15} aria-hidden="true"/>
+      <span>{current ? `${current.reference} · ${current.project_name || current.title}` : tr('Select an RFQ')}</span>
+      <IconSelector size={15} aria-hidden="true"/>
+    </button>
+    {open && <div className={styles.pickerPanel}>
+      {list.controls}
+      <div role="listbox" id="matching-rfq-list" aria-label={tr('RFQs')} className={styles.pickerList}>
+        {list.rows.map(row => <button key={row.id} type="button" role="option" aria-selected={row.id === currentId}
+          onClick={() => { choose(row.id); setOpen(false); }}>
+          <span className={styles.mono}>{row.reference}</span>
+          <span className={styles.pickerTitle}>{row.project_name || row.title}</span>
+          <small>{[row.city, t(String(row.status || '').replaceAll('_', ' '))].filter(Boolean).join(' · ')}</small>
+        </button>)}
+        {!list.rows.length && !list.loading && <p className={styles.muted}>{tr('No RFQs found.')}</p>}
+      </div>
+    </div>}
   </div>;
 }
 
@@ -301,10 +124,14 @@ export function Matching({
   const [stalled, setStalled] = useState(false);
   const [pollRevision, setPollRevision] = useState(0);
   const [pollState] = useState(() => ({ key: '', started: 0, lastAdvance: 0, evaluated: 0, count: 0, wasBusy: false, rfq: '' }));
+  const [detail, setDetail] = useState<Match | null>(null);
+  const [busyIds, setBusyIds] = useState<string[]>([]);
+  // Guards against a second click before React re-renders the disabled state.
+  const inFlight = useRef<Set<string>>(new Set());
   // Previous rows stay visible while a new page or filter loads, never across RFQs.
   const keepPreviousData = pollState.rfq === currentId;
 
-  const qRfqs = useServerList<Schemas['RFQOut']>(embedded ? null : user.is_admin ? 'rfqs' : org ? `rfqs?org_id=${org.id}` : null, 'Search RFQs');
+  const qRfqs = useServerList<RfqRow>(embedded ? null : user.is_admin ? 'rfqs' : org ? `rfqs?org_id=${org.id}` : null, 'Search RFQs');
   const detailQuery = useApi<Schemas['RFQDetail']>(currentId && !rfqDetail ? `rfqs/${currentId}` : null, { staleTimeMs: 120000 });
   const taxonomyQuery = useApi<Schemas['CategoryOut'][]>(currentId && !categoriesData ? 'taxonomy/categories' : null, { staleTimeMs: 1800000 });
   const effectiveDetail = rfqDetail ?? detailQuery.data;
@@ -322,6 +149,7 @@ export function Matching({
   const state = matchingState(data, stalled);
   const terminalStatus = data?.matching_status === 'completed' || data?.matching_status === 'failed';
   const busyProgress = !terminalStatus && (data?.progress === 'published' || data?.progress === 'matching_queued' || data?.progress === 'matching_in_progress');
+  const supplierQueries = { product: results, potential: potentialResults, total: totalResults };
   const activeQuery = tab === 'potential' ? potentialResults : tab === 'total' ? totalResults : tab === 'invitations' ? invitationResults : tab === 'quotations' ? quotationsSummary : tab === 'notifications' ? notifications : null;
 
   const updateViews = (change: (current: ViewState) => ViewState) => setViewState(previous => change(previous.rfq === currentId ? previous : initialViews(currentId)));
@@ -338,7 +166,7 @@ export function Matching({
     }
   };
   const choose = (value: string) => {
-    setSelected(value); setViewState(initialViews(value));
+    setSelected(value); setViewState(initialViews(value)); setDetail(null);
     setSelectedReminders([]); setStalled(false); setPollRevision(revision => revision + 1);
     if (!embedded && typeof window !== 'undefined') {
       const url = new URL(window.location.href); url.searchParams.set('rfq', value);
@@ -394,23 +222,30 @@ export function Matching({
     return () => window.clearInterval(timer);
   }, [waitingReminder]);
 
+  // Refresh re-reads saved results only; it never re-runs supplier matching.
   const refresh = () => {
     setStalled(false); setPollRevision(v => v + 1); results.reload();
     if (!rfqDetail) detailQuery.reload();
-    activeQuery?.reload();
+    if (activeQuery !== results) activeQuery?.reload();
   };
+  const reloadSuppliers = () => { results.reload(); if (tab === 'potential') potentialResults.reload(); if (tab === 'total') totalResults.reload(); };
   const toggleFavorite = async (supplierId: string, saved: boolean) => {
     if (!org) return;
     try {
       await api(`organizations/${org.id}/favorites/${supplierId}`, { method: saved ? 'DELETE' : 'PUT' });
       setFavoriteOverrides(previous => ({ ...previous, [supplierId]: !saved }));
-      toast.success(saved ? t('Removed from favorites') : t('Saved as favorite'));
-    } catch { toast.error(t('Action failed'), tr('Could not update favorites.')); }
+      toast.success(saved ? tr('Removed from shortlist') : tr('Added to shortlist'));
+    } catch { toast.error(t('Action failed'), tr('Could not update the shortlist.')); }
   };
   const favoriteIds = new Set((favorites.data || []).map(row => row.supplier_org_id));
   const saved = (supplierId: string) => favoriteOverrides[supplierId] ?? favoriteIds.has(supplierId);
   const categories = useMemo(() => new Map((effectiveCategories || []).map(c => [c.id, arabic && c.name_ar ? c.name_ar : c.name_en])), [effectiveCategories, arabic]);
-  const mainCategories = [...new Set((effectiveDetail?.items || []).map(item => categories.get(item.main_category_id || '')).filter(Boolean))].join(' · ');
+  // Main category names read "Discipline - Category"; the backend groups disciplines the same way.
+  const taxonomy = useMemo(() => {
+    const names = [...new Set((effectiveDetail?.items || []).map(item => categories.get(item.main_category_id || '')).filter(Boolean) as string[])];
+    const split = names.map(name => { const [discipline, ...rest] = name.split(' - '); return { discipline: discipline.trim(), category: rest.join(' - ').trim() || discipline.trim() }; });
+    return { disciplines: [...new Set(split.map(row => row.discipline))].join(' · '), categories: [...new Set(split.map(row => row.category))].join(' · ') };
+  }, [effectiveDetail, categories]);
   const quantities = Object.entries((effectiveDetail?.items || []).reduce<Record<string, number>>((totals, item) => {
     totals[item.unit] = (totals[item.unit] || 0) + Number(item.quantity); return totals;
   }, {})).map(([unit, quantity]) => `${new Intl.NumberFormat(arabic ? 'ar-SA' : 'en-GB').format(quantity)} ${unit}`).join(' · ');
@@ -421,16 +256,22 @@ export function Matching({
   const eligibleReminderIds = new Set(invitations.filter(row => remindersEnabled && row.reminder_eligible && !isSubmitted(row.quotation_status)
     && (!row.next_reminder_at || new Date(row.next_reminder_at).getTime() <= clock)).map(row => row.id));
   const reminders = selectedReminders.filter(value => eligibleReminderIds.has(value));
+  const pendingTotal = invitationResults.data?.pending_suppliers ?? data?.pending_suppliers ?? 0;
   // ids: one supplier, the selected suppliers, or undefined = every pending supplier.
   const sendReminders = async (ids?: string[]) => {
     if (reminding || !remindersEnabled || (ids && !ids.length)) return;
+    // Bulk reminders reach several suppliers at once, so they are confirmed first.
+    if (!ids || ids.length > 1) {
+      const count = ids?.length ?? pendingTotal;
+      if (!await adminConfirm(`${tr('Send a reminder to')} ${count} ${tr('suppliers who have not submitted a quotation?')} ${tr('Suppliers within their reminder cooldown are skipped.')}`)) return;
+    }
     setReminding(true);
     try {
       const outcome = await api<{ queued: number; message: string }>(`rfqs/${currentId}/reminders`,
         { method: 'POST', body: json(ids ? { invitation_ids: ids } : {}) });
       if (outcome.queued) toast.success(tr('Reminders queued'), outcome.message);
       else toast.error(tr('No reminder was queued'), outcome.message);
-      setSelectedReminders([]); invitationResults.reload(); results.reload(); notifications.reload();
+      setSelectedReminders([]); invitationResults.reload(); reloadSuppliers(); notifications.reload();
     } catch (error) { toast.error(t('Action failed'), error instanceof Error ? error.message : tr('Could not record reminders. Please refresh and try again.')); }
     finally { setReminding(false); }
   };
@@ -449,6 +290,39 @@ export function Matching({
       notifications.reload();
     } catch (error) { toast.error(t('Action failed'), error instanceof Error ? error.message : tr('Could not retry this notification.')); }
   };
+  // Buyer-approved invitation of category fallback suppliers: availability must be confirmed.
+  // Returns false when the buyer cancels, so a selection is kept.
+  const invitePotential = async (supplierIds: string[]) => {
+    if (!supplierIds.length) return false;
+    const message = supplierIds.length === 1
+      ? `${tr('Send an RFQ invitation to this potential supplier?')} ${tr('The supplier is asked to confirm product availability.')}`
+      : `${tr('Send RFQ invitations to')} ${supplierIds.length} ${tr('potential suppliers?')} ${tr('Each supplier is asked to confirm product availability.')}`;
+    if (!await adminConfirm(message)) return false;
+    try {
+      const outcome = await api<{ invited: number }>(`matching/rfqs/${currentId}/potential-invitations`,
+        { method: 'POST', body: json({ supplier_org_ids: supplierIds }) });
+      if (outcome.invited) toast.success(tr('Invitation queued'), `${outcome.invited} · ${tr('The supplier is asked to confirm product availability.')}`);
+      else toast.error(tr('No invitation was queued'), tr('This supplier was already invited or is no longer a potential supplier.'));
+      reloadSuppliers();
+    } catch (error) { toast.error(t('Action failed'), error instanceof Error ? error.message : tr('Could not invite this supplier.')); }
+    return true;
+  };
+  const can: ActionContext = { shortlist: !!org, invite: !!org && !user.is_admin && remindersEnabled, remind: remindersEnabled };
+  const runAction = (match: Match, action: SupplierAction) => {
+    if (action === 'details') { setDetail(match); return; }
+    if (action === 'profile' || action === 'quotation') return;
+    const key = match.supplier_org_id;
+    if (inFlight.current.has(key)) return;
+    inFlight.current.add(key);
+    setBusyIds(current => [...current, key]);
+    const work = action === 'shortlist' ? toggleFavorite(key, saved(key))
+      : action === 'invite' ? invitePotential([key])
+      : action === 'remind' && match.invitation_id ? sendReminders([match.invitation_id]) : Promise.resolve();
+    void Promise.resolve(work).finally(() => { inFlight.current.delete(key); setBusyIds(current => current.filter(value => value !== key)); });
+  };
+  const activeRows = (isSupplierView(tab) ? supplierQueries[tab].data?.matches : undefined) || [];
+  const detailMatch = detail ? activeRows.find(row => row.id === detail.id) || detail : null;
+
   const stateLabels: Record<string, string> = {
     loading: tr('Loading status'), queued: tr('Matching in progress'), processing: tr('Matching in progress'),
     completed: tr('Matching completed'), no_eligible: tr('No eligible suppliers found'),
@@ -456,25 +330,13 @@ export function Matching({
     draft: tr('Draft RFQ'), closed: tr('RFQ closed'),
   };
   const number = (value?: number | null) => value == null ? '—' : new Intl.NumberFormat(arabic ? 'ar-SA' : 'en-GB').format(value);
-  // Actual database counts of saved results, suppliers deduplicated by organization.
-  const stats = [
-    { label: tr('Product Matches'), value: data?.product_matches, tab: 'product' as Tab },
-    { label: tr('Potential Suppliers'), value: data?.potential_suppliers, tab: 'potential' as Tab },
-    { label: tr('Total Results'), value: data?.total_results, tab: 'total' as Tab },
-    { label: tr('Invitations recorded'), value: data?.invited_suppliers, tab: 'invitations' as Tab },
-    { label: tr('Quotations received'), value: data?.quotations_received, tab: 'quotations' as Tab },
-  ];
-  // Buyer-approved invitation of a category fallback supplier: availability must be confirmed.
-  const invitePotential = async (match: Match) => {
-    try {
-      const outcome = await api<{ invited: number }>(`matching/rfqs/${currentId}/potential-invitations`,
-        { method: 'POST', body: json({ supplier_org_ids: [match.supplier_org_id] }) });
-      if (outcome.invited) toast.success(tr('Invitation queued'), tr('The supplier is asked to confirm product availability.'));
-      else toast.error(tr('No invitation was queued'), tr('This supplier was already invited or is no longer a potential supplier.'));
-      potentialResults.reload(); totalResults.reload(); results.reload();
-    } catch (error) { toast.error(t('Action failed'), error instanceof Error ? error.message : tr('Could not invite this supplier.')); }
+  const notificationTotal = notifications.data ? NOTIFICATION_GROUPS.reduce((sum, key) => sum + (notifications.data?.counts[key] || 0), 0) : undefined;
+  const tabCounts: Record<Tab, number | null | undefined> = {
+    product: data?.product_matches, potential: data?.potential_suppliers, total: data?.total_results,
+    invitations: data?.invited_suppliers, quotations: data?.quotations_received, notifications: notificationTotal,
   };
-  const onTabKey = (event: React.KeyboardEvent) => {
+  const openTab = (next: Tab) => { setTab(next); if (typeof document !== 'undefined') document.getElementById('matching-tabs')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); };
+  const onTabKey = (event: KeyboardEvent) => {
     const index = TABS.indexOf(tab);
     const forward = arabic ? 'ArrowLeft' : 'ArrowRight';
     const back = arabic ? 'ArrowRight' : 'ArrowLeft';
@@ -484,70 +346,97 @@ export function Matching({
     event.preventDefault(); setTab(next);
     document.getElementById(`matching-tab-${next}`)?.focus();
   };
+  const compareHref = `/app/buyer/compare?rfq=${currentId}`;
+  const noQuotations = !!data && !data.quotations_received;
+  const crumbRoot = user.is_admin ? { href: '/app/admin/dashboard', label: 'Platform' } : { href: '/app/buyer/dashboard', label: 'Buyer workspace' };
+  const editable = !!rfq && EDITABLE.includes(rfq.status);
 
   return <div className={styles.workspace} dir={arabic ? 'rtl' : 'ltr'} data-embedded={embedded}>
-    <header className={styles.header}>
-      <div className={styles.headerTop}>
+    <header className={styles.pageHeader}>
+      {!embedded && <nav aria-label={tr('Breadcrumb')} className={styles.breadcrumb}><ol>
+        <li><Link href={crumbRoot.href}>{tr(crumbRoot.label)}</Link><IconChevronRight size={12} className={styles.flip} aria-hidden="true"/></li>
+        {!user.is_admin && <li><Link href="/app/buyer/rfqs">{tr('My RFQs')}</Link><IconChevronRight size={12} className={styles.flip} aria-hidden="true"/></li>}
+        <li aria-current="page">{tr('Matched suppliers')}</li>
+      </ol></nav>}
+      <div className={styles.headerRow}>
         <div className={styles.titleBlock}>
           {embedded ? <h2>{tr('Matched suppliers')}</h2> : <h1>{tr('Matched suppliers')}</h1>}
-          {currentId && <span role="status" className={styles.status} data-state={state.label}>{stateLabels[state.label]}</span>}
+          <p>{tr('Review suppliers matched to this RFQ, compare their evidence and manage invitations and quotations.')}</p>
         </div>
         <div className={styles.headerActions}>
-          {currentId && <Link className={styles.textLink} href={`/app/buyer/compare?rfq=${currentId}`}>{tr('Compare quotations')}<IconArrowUpRight size={14} className={styles.flip}/></Link>}
-          <Button variant="outline" size="sm" onClick={refresh} disabled={!currentId || results.fetching}><IconRefresh size={15}/>{t('Refresh')}</Button>
+          {currentId && <span role="status" className={styles.status} data-state={state.label}>{stateLabels[state.label]}
+            {state.busy && data?.suppliers_evaluated ? <small>{number(data.suppliers_evaluated)} {tr('evaluated')}</small> : null}</span>}
+          <button type="button" className={styles.secondaryButton} onClick={refresh} disabled={!currentId || results.fetching} aria-busy={results.fetching}>
+            <IconRefresh size={15} className={results.fetching ? styles.spin : undefined}/>{t('Refresh')}</button>
+          {currentId && (noQuotations
+            ? <span className={styles.primaryButton} aria-disabled="true" title={tr('No quotations received yet')}>{tr('Compare quotations')}</span>
+            : <Link className={styles.primaryButton} href={compareHref}>{tr('Compare quotations')}<IconArrowUpRight size={15} className={styles.flip}/></Link>)}
         </div>
       </div>
-      {!embedded && <div className={styles.selector} aria-label={tr('RFQ selection')} role="group">
-        <label htmlFor="matching-rfq">{tr('RFQ')}</label>
-        <select id="matching-rfq" value={currentId} onChange={event => choose(event.target.value)}>
-          <option value="">{tr('Select an RFQ')}</option>
-          {rfq && !qRfqs.rows.some(row => row.id === rfq.id) && <option value={rfq.id}>{rfq.reference} · {rfq.project_name || rfq.title}</option>}
-          {qRfqs.rows.map(item => <option key={item.id} value={item.id}>{item.reference} · {item.project_name || item.title}</option>)}
-        </select>
-        <details className={styles.rfqSearch}><summary>{tr('Find another RFQ')}</summary>{qRfqs.controls}</details>
-      </div>}
-      {!embedded && <State loading={qRfqs.loading} error={qRfqs.error} retry={qRfqs.reload}/>}
-      {rfq && <div className={styles.rfqMeta}>
-        {!embedded && <strong>{rfq.project_name || rfq.title}</strong>}
-        <span><IconMapPin size={13}/>{rfq.city || tr('Delivery city not specified')}</span>
-        <span>{mainCategories || tr('Category not specified')}</span><span>{quantities || tr('No quantities recorded')}</span>
-        <span>{t(rfq.status.replaceAll('_', ' '))}</span>
-        {!embedded && <span className={styles.metaLinks}><Link href={`/app/buyer/rfqs/${rfq.id}`}>{tr('View RFQ')}</Link>
-          {['draft', 'published', 'collecting_quotes'].includes(rfq.status) && <Link href={`/app/buyer/rfqs/${rfq.id}?edit=1`}>{tr('Edit RFQ')}</Link>}</span>}
-      </div>}
-      {!rfqDetail && <State error={detailQuery.error} retry={detailQuery.reload}/>}
-      {currentId && <dl className={styles.stats} aria-label={tr('RFQ summary')}>
-        {stats.map(stat => <div key={stat.label}><dt>{stat.label}</dt><dd>{results.loading && !data ? <span className={styles.statSkeleton} aria-hidden="true"/> : number(stat.value)}</dd></div>)}
-      </dl>}
     </header>
-    {!currentId && !qRfqs.loading && <p className={styles.empty}>{tr('Select an RFQ to see supplier recommendations.')}</p>}
+
+    {(!embedded || rfq) && <section className={styles.rfqPanel} aria-labelledby={rfq ? 'matching-selected-rfq-title' : undefined} aria-label={rfq ? undefined : tr('RFQ selection')}>
+      <div className={styles.rfqTop}>
+        {rfq ? <div className={styles.rfqIdentity}>
+          <div className={styles.rfqEyebrow}><span className={styles.mono}>{rfq.reference}</span>
+            <span className={styles.pill} data-rfq-status={rfq.status}>{t(rfq.status.replaceAll('_', ' '))}</span></div>
+          <h2 id="matching-selected-rfq-title">{rfq.project_name || rfq.title}</h2>
+          {rfq.project_name && rfq.title && rfq.project_name !== rfq.title && <p className={styles.muted}>{rfq.title}</p>}
+        </div> : <div className={styles.rfqIdentity}><span className={styles.fieldLabel}>{tr('Selected RFQ')}</span>
+          <p className={styles.muted}>{qRfqs.loading ? tr('Loading RFQs…') : tr('Select an RFQ to see supplier recommendations.')}</p></div>}
+        {!embedded && <div className={styles.rfqActions}>
+          <RfqPicker list={qRfqs} currentId={currentId} current={rfq} choose={choose} tr={tr} t={t}/>
+          {rfq && <Link className={styles.secondaryButton} href={`/app/buyer/rfqs/${rfq.id}`}>{tr('View RFQ')}</Link>}
+          {rfq && editable && !user.is_admin && <Link className={styles.secondaryButton} href={`/app/buyer/rfqs/${rfq.id}?edit=1`}><IconPencil size={14}/>{tr('Edit RFQ')}</Link>}
+        </div>}
+      </div>
+      {rfq && <dl className={styles.rfqFacts}>
+        <div><dt>{tr('Delivery location')}</dt><dd>{rfq.city || tr('Delivery city not specified')}</dd></div>
+        <div><dt>{tr('Discipline')}</dt><dd>{taxonomy.disciplines || tr('Category not specified')}</dd></div>
+        <div><dt>{tr('Category')}</dt><dd>{taxonomy.categories || tr('Category not specified')}</dd></div>
+        <div><dt>{tr('Total requested quantity')}</dt><dd>{quantities || tr('No quantities recorded')}</dd></div>
+        {rfq.response_deadline && <div><dt>{tr('Response deadline')}</dt><dd>{formatDate(rfq.response_deadline, arabic)}</dd></div>}
+      </dl>}
+    </section>}
+    {!embedded && <State error={qRfqs.error} retry={qRfqs.reload}/>}
+    {!rfqDetail && <State error={detailQuery.error} retry={detailQuery.reload}/>}
+
     {currentId && <>
+      <ul className={styles.stats} aria-label={tr('RFQ summary')}>
+        {STAT_CARDS.map(card => <li key={card.tab}>
+          <button type="button" className={styles.statCard} data-active={tab === card.tab} aria-controls="matching-tabpanel" onClick={() => openTab(card.tab)}>
+            <span className={styles.statIcon} aria-hidden="true"><card.icon size={18}/></span>
+            <span className={styles.statLabel}>{tr(card.label)}</span>
+            <span className={styles.statValue}>{results.loading && !data ? <span className={styles.statSkeleton} aria-hidden="true"/> : number(data ? card.value(data) : null)}</span>
+            <span className={styles.statHint}>{tr(card.hint)}</span>
+          </button>
+        </li>)}
+      </ul>
       {results.error && !data && <State error={results.error} retry={results.reload}/>}
       {(state.inconsistent || stalled) && <div role="alert" className={styles.warning}>{state.inconsistent
         ? tr('The matching status and recorded results disagree. Review the available results and refresh; contact support if this continues.')
         : tr('Matching status has not updated. Automatic refresh is paused; these are the latest available results. Refresh or contact support.')}</div>}
       {data?.delivery_city_issue && <p role="alert" className={styles.warning}>
         {tr('Delivery city needs correction')}: “{rfq?.city}”. {tr(data.delivery_city_issue)} {tr('It was skipped as a matching signal; no supplier was rejected because of it.')}
-        {rfq && ['draft', 'published', 'collecting_quotes'].includes(rfq.status) && <> <Link href={`/app/buyer/rfqs/${rfq.id}?edit=1`}>{tr('Edit RFQ')}</Link></>}</p>}
+        {editable && rfq && <> <Link href={`/app/buyer/rfqs/${rfq.id}?edit=1`}>{tr('Edit RFQ')}</Link></>}</p>}
       {state.label === 'failed' && <p role="alert" className={styles.warning}>{data?.explanation || tr('Matching could not finish. Refresh to check for an update or contact support.')}</p>}
-      <div className={styles.tabs} role="tablist" aria-label={tr('Matched supplier sections')} onKeyDown={onTabKey}>
-        {TABS.map(key => <button key={key} type="button" role="tab" id={`matching-tab-${key}`} aria-selected={tab === key}
-          aria-controls="matching-tabpanel" tabIndex={tab === key ? 0 : -1} onClick={() => setTab(key)}>{tr(TAB_LABELS[key])}</button>)}
+      <div className={styles.tabsWrap}>
+        <div className={styles.tabs} id="matching-tabs" role="tablist" aria-label={tr('Matched supplier sections')} onKeyDown={onTabKey}>
+          {TABS.map(key => <button key={key} type="button" role="tab" id={`matching-tab-${key}`} aria-selected={tab === key}
+            aria-controls="matching-tabpanel" tabIndex={tab === key ? 0 : -1} onClick={() => setTab(key)}>
+            {tr(TAB_LABELS[key])}{tabCounts[key] != null && <span className={styles.count}>{number(tabCounts[key])}</span>}</button>)}
+        </div>
       </div>
       <section className={styles.panel} role="tabpanel" id="matching-tabpanel" aria-labelledby={`matching-tab-${tab}`}>
-        {tab === 'product' && <SupplierPanel view="product" query={views.product} setQuery={setSupplierQuery('product')} result={results}
-          city={rfq?.city} saved={saved} toggleFavorite={toggleFavorite} busyMatching={state.busy} tr={tr} arabic={arabic}/>}
-        {tab === 'potential' && <SupplierPanel view="potential" query={views.potential} setQuery={setSupplierQuery('potential')} result={potentialResults}
-          city={rfq?.city} saved={saved} toggleFavorite={toggleFavorite} invite={org && !user.is_admin ? invitePotential : undefined}
-          busyMatching={state.busy} tr={tr} arabic={arabic}/>}
-        {tab === 'total' && <SupplierPanel view="total" query={views.total} setQuery={setSupplierQuery('total')} result={totalResults}
-          city={rfq?.city} saved={saved} toggleFavorite={toggleFavorite} busyMatching={state.busy} tr={tr} arabic={arabic}/>}
+        {isSupplierView(tab) && <SupplierPanel key={tab} view={tab} label={tr(TAB_LABELS[tab])} pagerLabel={tr(`${TAB_LABELS[tab]} pages`)}
+          query={views[tab]} setQuery={setSupplierQuery(tab)} result={supplierQueries[tab]} city={rfq?.city} saved={saved} can={can}
+          busyIds={busyIds} onAction={runAction} inviteMany={invitePotential} busyMatching={state.busy} tr={tr} arabic={arabic}/>}
         {tab === 'invitations' && <InvitationsPanel data={invitationResults.data} loading={invitationResults.loading} fetching={invitationResults.fetching}
           error={invitationResults.error} reload={invitationResults.reload} page={views.invitations}
           setPage={page => updateViews(current => ({ ...current, invitations: page }))}
           selected={reminders} setSelected={setSelectedReminders} eligible={eligibleReminderIds} reminding={reminding}
           remindersEnabled={remindersEnabled} remindersDisabledReason={remindersDisabledReason} sendReminders={sendReminders}
-          pendingTotal={invitationResults.data?.pending_suppliers ?? data?.pending_suppliers ?? 0} compareHref={`/app/buyer/compare?rfq=${currentId}`} tr={tr} arabic={arabic}/>}
+          pendingTotal={pendingTotal} compareHref={compareHref} tr={tr} arabic={arabic}/>}
         {tab === 'quotations' && <QuotationsPanel data={quotationsSummary.data} loading={quotationsSummary.loading} fetching={quotationsSummary.fetching}
           error={quotationsSummary.error} reload={quotationsSummary.reload} page={views.quotations}
           setPage={page => updateViews(current => ({ ...current, quotations: page }))} rfqId={currentId} tr={tr} t={t} arabic={arabic}/>}
@@ -558,6 +447,12 @@ export function Matching({
       </section>
       {user.is_admin && !embedded && <AdminMatchingDiagnostics rfqId={currentId} onRerunDone={results.reload} />}
     </>}
+    <Sheet id="matching-supplier-details" open={!!detailMatch} onClose={() => setDetail(null)} tr={tr}
+      title={detailMatch?.supplier_name || tr('Supplier profile')}
+      description={rfq && <p className={styles.muted}>{tr('Supplier result for')} {rfq.reference}</p>}
+      footer={detailMatch && <SupplierActionsBar match={detailMatch} saved={saved(detailMatch.supplier_org_id)} can={can}
+        busy={busyIds.includes(detailMatch.supplier_org_id)} onAction={runAction} tr={tr}/>}>
+      {detailMatch && <SupplierDetails match={detailMatch} city={rfq?.city} tr={tr} arabic={arabic}/>}
+    </Sheet>
   </div>;
 }
-

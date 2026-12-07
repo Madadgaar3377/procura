@@ -13001,6 +13001,23 @@
             }
           },
           {
+            "name": "invitation",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(not_invited|pending|accepted|declined)$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Invitation"
+            }
+          },
+          {
             "name": "sort",
             "in": "query",
             "required": false,
@@ -31128,6 +31145,45 @@
             ],
             "title": "Quotation Status"
           },
+          "invitation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invitation Id"
+          },
+          "invited_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invited At"
+          },
+          "reminder_count": {
+            "type": "integer",
+            "title": "Reminder Count",
+            "default": 0
+          },
+          "quotation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quotation Id"
+          },
           "email_status": {
             "anyOf": [
               {
@@ -31160,6 +31216,17 @@
               }
             ],
             "title": "Profile Url"
+          },
+          "logo_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logo Url"
           },
           "match_levels": {
             "items": {

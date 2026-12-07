@@ -1,5 +1,35 @@
 # Matched suppliers workspace redesign
 
+## 2026-12 revision (premium dashboard)
+
+Supersedes the interface notes below where they differ. Matching, eligibility,
+automatic invitation rules, notifications and quotation generation are unchanged.
+
+- Page header: breadcrumb (replaces the shell crumb on this page only), title,
+  description, matching status, Refresh (re-reads saved results, never re-matches)
+  and Compare quotations (disabled until a quotation is received).
+- Selected RFQ panel: reference, status, project/title, delivery location,
+  discipline, category, total quantity by unit, deadline; View/Edit RFQ; a
+  searchable RFQ picker backed by the existing server-side `useServerList`.
+- Five clickable statistic cards and counted tabs, all from API values.
+- Supplier table columns: Supplier (logo or initials, verification, shortlist),
+  Matched product, Match type, Location coverage, Invitation status, Actions.
+  Category, brand and per-line evidence sit in the expandable row and the
+  right-side details drawer (native `<dialog>`, RTL-aware).
+- Toolbar: search, match type, location, invitation status, quotation status,
+  sort, advanced filters drawer, active filter chips. All filtering is server side.
+- Actions menu shows only allowed actions (`allowedActions` in matching-model.ts).
+  Potential suppliers are invited only by explicit buyer action, single or bulk,
+  always after confirmation; bulk reminders are confirmed too.
+- Tablet hides the location column (shown in row details); mobile renders the
+  same rows as cards.
+
+Additive API fields (results endpoint): optional `invitation` filter
+(`not_invited|pending|accepted|declined`) and per-row `logo_url` (directory-visible
+suppliers only), `invitation_id`, `invited_at`, `reminder_count`, `quotation_id`
+(submitted quotations only; drafts stay private).
+
+
 Implemented directly in the existing buyer workspace. The shell, navigation,
 Procumaterial palette and typography are preserved. No backend endpoint,
 response schema, supplier matching rule or RFQ business logic was changed.

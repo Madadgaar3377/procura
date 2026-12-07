@@ -92,15 +92,85 @@ export const isTab = (value: unknown): value is Tab => toTab(value) !== null;
 
 export type SupplierQuery = {
   q: string; discipline: string; main_category_id: string; subcategory_id: string;
-  match_type: string; location: string; brand: string; quotation: string;
+  match_type: string; location: string; brand: string; quotation: string; invitation: string;
   sort: string; limit: number; offset: number;
 };
-export const FILTER_KEYS = ['discipline', 'main_category_id', 'subcategory_id', 'match_type', 'location', 'brand', 'quotation'] as const;
+export const FILTER_KEYS = ['discipline', 'main_category_id', 'subcategory_id', 'match_type', 'location', 'brand', 'quotation', 'invitation'] as const;
+export type FilterKey = typeof FILTER_KEYS[number];
+/** Secondary filters kept in the advanced filters drawer on every screen size. */
+export const ADVANCED_FILTER_KEYS: FilterKey[] = ['discipline', 'main_category_id', 'subcategory_id', 'brand'];
 export const emptySupplierQuery = (): SupplierQuery => ({
-  q: '', discipline: '', main_category_id: '', subcategory_id: '', match_type: '', location: '', brand: '', quotation: '',
+  q: '', discipline: '', main_category_id: '', subcategory_id: '', match_type: '', location: '', brand: '', quotation: '', invitation: '',
   sort: 'relevance', limit: PAGE_SIZE, offset: 0,
 });
 export const activeFilterCount = (query: SupplierQuery) => FILTER_KEYS.filter(key => query[key]).length;
+
+// Server-side filter values (see matching/rfqs/{id}/results).
+export const MATCH_TYPE_FILTERS: Record<string, string> = {
+  exact: 'Exact Product Match', product: 'Fuzzy Product Match', capability: 'Subcategory Match', broad: 'Main Category Match',
+};
+export const QUOTATION_FILTERS: Record<string, string> = {
+  received: 'Quotation received', saved_price: 'Saved price available', manual: 'Manual pricing required',
+};
+export const INVITATION_FILTERS: Record<string, string> = {
+  not_invited: 'Not invited', pending: 'Invitation pending', accepted: 'Accepted', declined: 'Declined',
+};
+export const SORTS: Record<string, string> = { relevance: 'Best match', score: 'Match score', name: 'Name A–Z', name_desc: 'Name Z–A' };
+
+/** Company initials for the logo fallback (two letters, script-aware). */
+export function companyInitials(name?: string | null) {
+  const words = (name || '').replace(/[^\p{L}\p{N}\s]/gu, ' ').trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return '—';
+  return words.slice(0, 2).map(word => Array.from(word)[0]).join('').toLocaleUpperCase();
+}
+
+export type LocationKind = 'exact' | 'other_cities' | 'unspecified' | 'country' | 'no_city' | 'city_issue';
+/**
+ * Delivery coverage from the saved per-line location signals. Location ranks results,
+ * it never rejects a supplier, so this is display only.
+ */
+export function locationCoverage(match: Match, rfqCity?: string | null): LocationKind {
+  const signals = (match.item_matches || []).map(line => line.location).filter(Boolean) as string[];
+  if (signals.includes('invalid_city')) return 'city_issue';
+  if (!rfqCity?.trim() || signals.includes('not_specified')) return 'no_city';
+  if (signals.includes('covered') || match.service_coverage_status === 'covered') return 'exact';
+  if (signals.includes('country_conflict')) return 'country';
+  const city = rfqCity.trim().toLocaleLowerCase();
+  const cities = (match.service_locations || []).map(value => value.trim().toLocaleLowerCase());
+  if (cities.includes(city)) return 'exact';
+  if (signals.includes('not_covered') || match.service_coverage_status === 'not covered' || cities.length) return 'other_cities';
+  return 'unspecified';
+}
+export const LOCATION_KIND_LABELS: Record<LocationKind, string> = {
+  exact: 'Exact delivery location match', other_cities: 'Serves other cities', unspecified: 'Location coverage not specified',
+  country: 'Different country', no_city: 'Delivery city not specified', city_issue: 'Delivery city needs correction',
+};
+
+export type InvitationKey = 'quoted' | 'accepted' | 'declined' | 'pending' | 'not_invited';
+export function invitationKey(match: Pick<Match, 'invitation_status' | 'quotation_status'>): InvitationKey {
+  if (isSubmitted(match.quotation_status)) return 'quoted';
+  if (match.invitation_status === 'accepted') return 'accepted';
+  if (match.invitation_status === 'declined') return 'declined';
+  if (match.invitation_status && match.invitation_status !== 'cancelled') return 'pending';
+  return 'not_invited';
+}
+export const INVITATION_LABELS: Record<InvitationKey, string> = {
+  quoted: 'Quotation received', accepted: 'Accepted', declined: 'Declined', pending: 'Invitation pending', not_invited: 'Not invited',
+};
+
+/** Supplier actions allowed by the supplier's current status and the viewer's permissions. */
+export type SupplierAction = 'details' | 'profile' | 'shortlist' | 'invite' | 'remind' | 'quotation';
+export function allowedActions(match: Match, can: { shortlist: boolean; invite: boolean; remind: boolean }): SupplierAction[] {
+  const key = invitationKey(match);
+  const actions: SupplierAction[] = ['details'];
+  if (match.profile_url) actions.push('profile');
+  if (can.shortlist) actions.push('shortlist');
+  // Potential suppliers are only ever invited by an explicit buyer decision.
+  if (can.invite && isPotential(match) && key === 'not_invited') actions.push('invite');
+  if (can.remind && match.invitation_id && (key === 'pending' || key === 'accepted')) actions.push('remind');
+  if (match.quotation_id) actions.push('quotation');
+  return actions;
+}
 
 export type PageQuery = { limit: number; offset: number };
 export type NotificationQuery = PageQuery & { channel: string; group: string };

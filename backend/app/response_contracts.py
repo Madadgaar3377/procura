@@ -1,4 +1,5 @@
 """Response contracts derived from mapped columns; private fields are explicitly excluded."""
+from datetime import datetime
 from decimal import Decimal
 from typing import Any, Literal, get_args, get_type_hints
 
@@ -202,10 +203,16 @@ class MatchSummary(MatchOut):
     matched_categories: list[str] = Field(default_factory=list)
     invitation_status: str | None = None
     quotation_status: str | None = None
+    invitation_id: str | None = None
+    invited_at: datetime | None = None
+    reminder_count: int = 0
+    # Only for submitted quotations; drafts remain private to the supplier.
+    quotation_id: str | None = None
     # Actual delivery per channel (None when no invitation is recorded).
     email_status: str | None = None
     sms_status: str | None = None
     profile_url: str | None = None
+    logo_url: str | None = None
     match_levels: list[str] = Field(default_factory=list)
     brand_requirement_status: str = 'unverified'
     service_coverage_status: str = 'unknown'
