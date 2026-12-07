@@ -1129,5 +1129,20 @@
   ],
   "webhooks/sms-gate": [
     "POST"
+  ],
+  "public/documents/verify/{verification_code}": [
+    "GET"
+  ],
+  "public/documents/verify/{verification_code}/integrity": [
+    "POST"
+  ],
+  "admin/document-verifications": [
+    "GET"
+  ],
+  "admin/document-verifications/{record_id}": [
+    "GET"
+  ],
+  "admin/document-verifications/{record_id}/revoke": [
+    "POST"
   ]
 }

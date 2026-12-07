@@ -8,7 +8,7 @@ const footerHrefs = [
   ['/app/buyer/rfqs/new', '/#buyers', '/#comparison'],
   ['/register?role=supplier', '/#suppliers', '/app/supplier/company'],
   ['/about', '/contact', '/#faq'],
-  ['/privacy', '/terms'],
+  ['/privacy', '/terms', '/verify'],
 ];
 
 export function MarketingFooterServer({ locale = 'en' }: { locale?: MarketingLocale }) {

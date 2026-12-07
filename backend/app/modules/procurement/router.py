@@ -175,7 +175,11 @@ def rfq_pdf(rfq_id: str, lang: Literal['en', 'ar'] = 'en', download: bool = Fals
         if not own:
             raise HTTPException(404, 'RFQ not found')
         supplier = db.get(Organization, own)
-    return _pdf(documents.render(documents.rfq_spec(db, rfq, supplier), lang=lang), f'RFQ-{rfq.reference}-{lang}', 'attachment' if download else 'inline')
+    from app.modules.verification.service import issue_pdf
+    spec = documents.rfq_spec(db, rfq, supplier)
+    content = issue_pdf(db, 'rfq', rfq, lambda stamp: documents.render(spec, lang=lang, verification=stamp, draft=stamp is None),
+                        f'rfq-document:{lang}', actor=user)
+    return _pdf(content, f'RFQ-{rfq.reference}-{lang}', 'attachment' if download else 'inline')
 
 
 @router.get('/quotations/{quotation_id}/document.pdf')
@@ -184,7 +188,10 @@ def quotation_pdf(quotation_id: str, lang: Literal['en', 'ar'] = 'en', download:
     get_quote(quotation_id, user, db)  # existing buyer/supplier/admin authorization
     quote = db.get(Quotation, quotation_id)
     spec = documents.quotation_spec(db, quote)
-    return _pdf(documents.render(spec, lang=lang), f"Quotation-{spec['reference']}-{lang}", 'attachment' if download else 'inline')
+    from app.modules.verification.service import issue_pdf
+    content = issue_pdf(db, 'quotation', quote, lambda stamp: documents.render(spec, lang=lang, verification=stamp, draft=stamp is None),
+                        f'quotation-document:{lang}', actor=user)
+    return _pdf(content, f"Quotation-{spec['reference']}-{lang}", 'attachment' if download else 'inline')
 
 
 # ---------------------------------------------------------- supplier inbox

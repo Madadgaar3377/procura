@@ -37,6 +37,7 @@ from app.modules.procurement.portal import router as supplier_portal
 from app.modules.procurement.portal_session import router as supplier_portal_session
 from app.modules.notifications.admin_deliveries import router as notification_admin
 from app.modules.procurement.public import router as procurement_public
+from app.modules.verification.router import router as document_verification
 
 settings=get_settings()
 settings.validate_r2()
@@ -201,7 +202,7 @@ async def headers(request:Request,call_next):
     response.headers['Cache-Control']='no-store'
     return response
 
-for r in (auth,phone_change,organizations,taxonomy,imports,capabilities,directory,rfqs,matching,pricebooks,quotations,notifications,notification_admin,memberships,admin,database_status,reports,contact,files,materials_match,procurement,supplier_portal,supplier_portal_session,procurement_public):
+for r in (auth,phone_change,organizations,taxonomy,imports,capabilities,directory,rfqs,matching,pricebooks,quotations,notifications,notification_admin,memberships,admin,database_status,reports,contact,files,materials_match,procurement,supplier_portal,supplier_portal_session,procurement_public,document_verification):
     app.include_router(r,prefix='/api/v1')
 
 @app.get('/health/live',tags=['Health'])

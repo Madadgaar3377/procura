@@ -1110,6 +1110,77 @@ class DocumentExtraction(TimeID, Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, server_default=text('CURRENT_TIMESTAMP'))
 
 
+class DocumentVerification(TimeID, Base):
+    """One officially issued revision of a document (RFQ or quotation) and its public code.
+
+    The public code is random (160 bits) and never derived from database IDs. Rows are
+    never overwritten: a changed document gets a new revision row and the previous one is
+    marked superseded. Authenticity is independent of commercial validity, so closing an
+    RFQ or expiring a quotation never revokes a record; only an administrator does.
+    """
+    __tablename__ = 'document_verifications'
+    __table_args__ = (
+        UniqueConstraint('verification_code', name='uq_document_verifications_code'),
+        UniqueConstraint('document_type', 'document_id', 'revision', name='uq_document_verifications_revision'),
+        # At most one currently valid revision per document (duplicate issuance protection).
+        Index('uq_document_verifications_valid', 'document_type', 'document_id', unique=True,
+              sqlite_where=text("status = 'valid'"), postgresql_where=text("status = 'valid'")),
+        Index('ix_document_verifications_status_created', 'status', 'created_at'),
+        Index('ix_document_verifications_public_reference', 'public_reference'),
+        CheckConstraint("status IN ('valid', 'superseded', 'revoked')", name='ck_document_verifications_status'),
+        CheckConstraint("document_type IN ('rfq', 'quotation')", name='ck_document_verifications_type'),
+    )
+    verification_code: Mapped[str] = mapped_column(String(32))
+    document_type: Mapped[str] = mapped_column(String(30))
+    document_id: Mapped[str] = mapped_column(String(36))
+    public_reference: Mapped[str] = mapped_column(String(80))
+    revision: Mapped[int] = mapped_column(Integer)
+    # The source record's own revision counter (RFQ.revision / Quotation.revision) when issued.
+    source_revision: Mapped[int] = mapped_column(Integer, default=0, server_default='0')
+    # SHA-256 of the canonical document content; decides whether a download is a new revision.
+    content_digest: Mapped[str] = mapped_column(String(64))
+    # SHA-256 of the first registered final PDF of this revision (further variants in document_fingerprints).
+    document_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    issuer_org_id: Mapped[str | None] = mapped_column(ForeignKey('organizations.id'), nullable=True, index=True)
+    issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    status: Mapped[str] = mapped_column(String(20), default='valid', server_default='valid')
+    superseded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    superseded_by_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_by_user_id: Mapped[str | None] = mapped_column(ForeignKey('users.id'), nullable=True)
+    revocation_reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    # Registered from historical data; no original PDF bytes exist for integrity checks.
+    backfilled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text('false'))
+    verification_count: Mapped[int] = mapped_column(Integer, default=0, server_default='0')
+    last_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    integrity_check_count: Mapped[int] = mapped_column(Integer, default=0, server_default='0')
+    last_integrity_check_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, server_default=text('CURRENT_TIMESTAMP'))
+
+
+class DocumentFingerprint(TimeID, Base):
+    """SHA-256 of one exact final PDF (language/template variant) of a verification revision. Append-only."""
+    __tablename__ = 'document_fingerprints'
+    __table_args__ = (
+        UniqueConstraint('verification_id', 'sha256', name='uq_document_fingerprints_hash'),
+        Index('ix_document_fingerprints_sha256', 'sha256'),
+    )
+    verification_id: Mapped[str] = mapped_column(ForeignKey('document_verifications.id', ondelete='RESTRICT'), index=True)
+    sha256: Mapped[str] = mapped_column(String(64))
+    variant: Mapped[str] = mapped_column(String(60))
+    size_bytes: Mapped[int] = mapped_column(Integer)
+
+
+class DocumentVerificationEvent(TimeID, Base):
+    """Lifecycle activity for administrators: issued, fingerprint registered, superseded, revoked, backfilled."""
+    __tablename__ = 'document_verification_events'
+    __table_args__ = (Index('ix_document_verification_events_record', 'verification_id', 'created_at'),)
+    verification_id: Mapped[str] = mapped_column(ForeignKey('document_verifications.id', ondelete='RESTRICT'))
+    event: Mapped[str] = mapped_column(String(40))
+    actor_user_id: Mapped[str | None] = mapped_column(ForeignKey('users.id'), nullable=True)
+    detail: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
 class AuditEvent(TimeID, Base):
     __tablename__='audit_events'
     actor_user_id: Mapped[str | None] = mapped_column(ForeignKey('users.id'), nullable=True)

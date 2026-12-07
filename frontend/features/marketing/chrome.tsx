@@ -156,7 +156,7 @@ export function MarketingHeader({locale}:{locale?:MarketingLocale}){
   </>;
 }
 
-const footerHrefs=[['/how-it-works','/suppliers','/industries','/pricing'],['/app/buyer/rfqs/new','/#buyers','/#comparison'],['/register?role=supplier','/#suppliers','/app/supplier/company'],['/about','/contact','/#faq'],['/privacy','/terms']];
+const footerHrefs=[['/how-it-works','/suppliers','/industries','/pricing'],['/app/buyer/rfqs/new','/#buyers','/#comparison'],['/register?role=supplier','/#suppliers','/app/supplier/company'],['/about','/contact','/#faq'],['/privacy','/terms','/verify']];
 
 export function MarketingFooter({locale}:{locale?:MarketingLocale}){
   const {arabic}=useLocale();const current=locale||(arabic?'ar':'en');const c=marketingCopy[current];let labelIndex=0;

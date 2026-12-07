@@ -48,10 +48,16 @@ def main():
     sub=p.add_subparsers(dest='cmd',required=True)
     sub.add_parser('init-db')
     sub.add_parser('seed-demo')
+    sub.add_parser('backfill-document-verifications',help='Register published RFQs and submitted quotations for public verification (idempotent)')
     admin=sub.add_parser('create-admin');admin.add_argument('--username',required=True);admin.add_argument('--phone',required=True)
     args=p.parse_args()
     if args.cmd=='init-db':init_db()
     elif args.cmd=='seed-demo':seed_demo()
+    elif args.cmd=='backfill-document-verifications':
+        from app.database import SessionLocal
+        from app.modules.verification.service import backfill
+        with SessionLocal() as db:
+            print('Registered:',backfill(db))
     elif args.cmd=='create-admin':
         import getpass
         admin_create(args.username,args.phone,getpass.getpass('Admin password: '))

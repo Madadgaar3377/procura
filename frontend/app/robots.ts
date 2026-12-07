@@ -17,6 +17,8 @@ export default function robots(): MetadataRoute.Robots {
         '/reset-password',
         '/verify-mobile',
         '/verify-email',
+        // Individual document verification results (the /verify page itself stays indexable).
+        '/verify/',
       ],
     },
     sitemap: new URL('/sitemap.xml', base).href,

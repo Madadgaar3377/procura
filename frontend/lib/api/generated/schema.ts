@@ -8,6 +8,8 @@ export interface Schemas {
   "AdminSupplierCreate": { "name": string; "country"?: string | null; "address"?: string | null; "description"?: string | null; "contacts"?: Array<Schemas["AdminSupplierContactCreate"]>; "contact_name"?: string | null; "phone"?: string | null; "email"?: string | null; "cr_number"?: string | null; "vat_number"?: string | null; "city"?: string | null; "website"?: string | null; "business_email"?: string | null; "business_phone"?: string | null; "designation"?: string | null; "draft"?: boolean };
   "AdminUserCreate": { "username": string; "phone_country"?: string | null; "phone": string; "email"?: string | null; "password": string; "is_admin"?: boolean; "phone_verified"?: boolean; "email_verified"?: boolean };
   "AdminUserUpdate": { "username"?: string | null; "phone"?: string | null; "email"?: string | null; "password"?: string | null; "is_admin"?: boolean | null; "is_active"?: boolean | null; "phone_verified"?: boolean | null; "email_verified"?: boolean | null };
+  "AdminVerificationDetail": { "id": string; "verification_code": string; "verification_url": string; "document_type": string; "document_id": string; "public_reference": string; "revision": number; "source_revision": number; "status": string; "issuer_org_id": string | null; "issuer_name": string | null; "issued_at": string; "superseded_at": string | null; "superseded_by_id": string | null; "revoked_at": string | null; "revocation_reason": string | null; "backfilled": boolean; "document_sha256": string | null; "fingerprint_count": number; "verification_count": number; "last_verified_at": string | null; "integrity_check_count": number; "last_integrity_check_at": string | null; "created_at": string; "fingerprints": Array<Schemas["FingerprintOut"]>; "events": Array<Schemas["EventOut"]>; "revisions": Array<Schemas["AdminVerificationOut"]> };
+  "AdminVerificationOut": { "id": string; "verification_code": string; "verification_url": string; "document_type": string; "document_id": string; "public_reference": string; "revision": number; "source_revision": number; "status": string; "issuer_org_id": string | null; "issuer_name": string | null; "issued_at": string; "superseded_at": string | null; "superseded_by_id": string | null; "revoked_at": string | null; "revocation_reason": string | null; "backfilled": boolean; "document_sha256": string | null; "fingerprint_count": number; "verification_count": number; "last_verified_at": string | null; "integrity_check_count": number; "last_integrity_check_at": string | null; "created_at": string };
   "AliasInput": { "alias": string };
   "Assign": { "org_id": string; "plan_id": string; "billing_interval"?: "monthly" | "yearly"; "expires_at"?: string | null };
   "AuditOut": { "actor_user_id": string | null; "org_id": string | null; "action": string; "entity_id": string | null; "metadata_json": Record<string, unknown>; "id": string; "created_at": string };
@@ -108,6 +110,7 @@ export interface Schemas {
   "DuplicateMergeIn": { "category_ids": Array<string>; "preview_token": string };
   "DuplicateMergeOut": { "canonical_id": string; "archived_ids": Array<string>; "references_moved": number };
   "EmailOTPVerify": { "code": string };
+  "EventOut": { "event": string; "actor_user_id": string | null; "detail": Record<string, unknown>; "created_at": string };
   "ExtractedLineIn": { "description": string; "quantity": number | string; "unit"?: string; "unit_price": number | string; "discount_percent"?: number | string; "rfq_item_id"?: string | null };
   "ExtractionConfirm": { "supplier_name"?: string; "supplier_org_id"?: string | null; "rfq_id"?: string | null; "quotation_reference"?: string; "currency"?: "SAR" | "USD" | "EUR" | "AED" | "GBP"; "vat_rate"?: number | string; "header_discount"?: number | string; "payment_terms"?: string; "delivery_terms"?: string; "warranty"?: string; "warranty_months"?: number | null; "lead_days"?: number | null; "valid_until"?: string | null; "lines": Array<Schemas["ExtractedLineIn"]> };
   "FallbackInvitationOut": { "rfq_id": string; "invited": number; "skipped"?: Array<string>; "availability_confirmation_required"?: boolean };
@@ -115,6 +118,7 @@ export interface Schemas {
   "FavoriteStateOut": { "supplier_org_id": string; "favorite": boolean };
   "FavoriteSupplierOut": { "supplier_org_id": string; "name": string; "profile_url"?: string | null };
   "Feature": { "label": string; "included"?: boolean };
+  "FingerprintOut": { "sha256": string; "variant": string; "size_bytes": number; "created_at": string };
   "GuestAccess": { "token": string };
   "GuestInvitationOut": { "currency": string; "invitation_id": string; "supplier_name": string; "reference": string; "title": string; "city": string; "response_deadline": string; "items": Array<Schemas["RFQItemOut"]>; "quotation_id": string | null; "quotation_status": string | null; "lines": Array<Schemas["GuestLine"]> };
   "GuestLine": { "rfq_item_id": string; "unit_price": string; "quantity": string; "brand": string; "model": string; "offered_specs": string; "lead_days": number; "compliance": string };
@@ -131,6 +135,8 @@ export interface Schemas {
   "IndustryDiscipline": { "id": string; "name_en": string; "name_ar"?: string; "category_count": number; "material_count": number };
   "IndustryMaterialPreview": { "id": string; "name_en": string; "name_ar"?: string; "description"?: string; "description_ar"?: string; "unit"?: string };
   "IndustryTaxonomyReviewCandidate": { "id": string; "code": string; "name_en": string; "name_ar"?: string; "parent_id"?: string | null; "parent_name_en"?: string | null; "reason": string; "issue_type"?: string | null; "active_material_count"?: number; "proposed_action"?: string | null; "safe_to_auto_fix"?: boolean };
+  "IntegrityIn": { "sha256": string };
+  "IntegrityOut": { "integrity": "match" | "no_match" | "unavailable"; "status": "valid" | "superseded" | "revoked" };
   "InvitationOut": { "rfq_id": string; "supplier_org_id": string; "status": string; "invited_at": string; "matched_item_ids": Array<unknown> | null; "cancelled_at": string | null; "cancellation_reason": string | null; "last_reminded_at": string | null; "reminder_count": number; "id": string; "created_at": string };
   "InvitationSummary": { "rfq_id": string; "supplier_org_id": string; "status": string; "invited_at": string; "matched_item_ids": Array<unknown> | null; "cancelled_at": string | null; "cancellation_reason": string | null; "last_reminded_at": string | null; "reminder_count": number; "id": string; "created_at": string; "rfq_reference": string; "title": string; "item_descriptions": Array<string> };
   "InvoiceIn": { "invoice_number": string; "invoice_date"?: string | null; "due_date"?: string | null; "delivery_note_id"?: string | null; "bank_name"?: string; "account_name"?: string; "iban"?: string; "swift"?: string; "payment_terms"?: string; "submit"?: boolean; "lines"?: Array<Schemas["InvoiceLineIn"]> };
@@ -215,6 +221,7 @@ export interface Schemas {
   "PublicSupplierPage": { "items": Array<Schemas["PublicSupplier"]>; "total": number; "page": number; "limit": number };
   "PublicSupplierProduct": { "id": string; "name": string; "name_ar"?: string; "description"?: string; "description_ar"?: string; "brand"?: string; "model"?: string; "unit"?: string | null; "specifications"?: Record<string, unknown>; "main_category_id": string; "main_category": string; "main_category_ar"?: string; "subcategory_id"?: string | null; "subcategory"?: string | null; "subcategory_ar"?: string; "source": "material_master" | "supplier_description" };
   "PublicSupplierProductPage": { "items": Array<Schemas["PublicSupplierProduct"]>; "total": number; "page": number; "limit": number };
+  "PublicVerificationOut": { "status": "valid" | "superseded" | "revoked"; "document_type": "rfq" | "quotation"; "public_reference": string; "verification_code": string; "issued_at": string; "revision": number; "issuing_platform": string; "revoked_at"?: string | null; "superseded_at"?: string | null; "integrity_check_available": boolean };
   "PublicationPreferences": { "fields"?: Array<"trading_name" | "company_type" | "description" | "website" | "business_phone" | "business_email" | "address" | "region" | "country"> };
   "PublishedRevisionOut": { "revision": Schemas["RevisionOut"]; "detail": Schemas["RFQDetail"] };
   "QuotationOut": { "invitation_id": string; "rfq_id": string; "supplier_org_id": string; "status": string; "price_basis": string; "currency": string; "vat_rate": string; "submitted_at": string | null; "revision": number; "rfq_revision": number; "submission_source": string; "review_required": boolean; "review_reasons": Array<unknown>; "policy_revision": number | null; "commercial_terms": Record<string, unknown>; "id": string; "created_at": string };
@@ -264,6 +271,7 @@ export interface Schemas {
   "ReviewMaterialPreviewOut": { "id": string; "code": string; "name_en": string; "current_discipline"?: string | null; "inferred_discipline"?: string | null; "safe": boolean; "evidence": string; "issue": string };
   "ReviewQueue": { "verifications": Array<Schemas["VerificationOut"]>; "claims": Array<Schemas["ClaimDetailsOut"]> };
   "RevisionOut": { "id": string; "rfq_id": string; "number": number; "status": string; "created_by_user_id": string; "updated_by"?: string | null; "created_at": string; "published_at": string | null; "before_snapshot": Record<string, unknown>; "after_snapshot": Record<string, unknown>; "changes": Record<string, unknown>; "matching_summary": Record<string, unknown>; "notification_status"?: Record<string, number> };
+  "RevokeIn": { "reason": string };
   "RowDecision": { "decision": string; "material_id"?: string | null; "main_category_id"?: string | null; "subcategory_id"?: string | null };
   "SessionIn": { "token": string };
   "SessionOut": { "id": string; "created_at": string; "expires_at": string; "current"?: boolean };
@@ -714,6 +722,11 @@ export interface Operations {
   "GET /api/v1/webhooks/whatsapp": { body: never; response: unknown };
   "POST /api/v1/webhooks/whatsapp": { body: never; response: unknown };
   "POST /api/v1/webhooks/sms-gate": { body: never; response: unknown };
+  "GET /api/v1/public/documents/verify/{verification_code}": { body: never; response: Schemas["PublicVerificationOut"] };
+  "POST /api/v1/public/documents/verify/{verification_code}/integrity": { body: Schemas["IntegrityIn"]; response: Schemas["IntegrityOut"] };
+  "GET /api/v1/admin/document-verifications": { body: never; response: Array<Schemas["AdminVerificationOut"]> };
+  "GET /api/v1/admin/document-verifications/{record_id}": { body: never; response: Schemas["AdminVerificationDetail"] };
+  "POST /api/v1/admin/document-verifications/{record_id}/revoke": { body: Schemas["RevokeIn"]; response: Schemas["AdminVerificationOut"] };
   "GET /health/live": { body: never; response: unknown };
   "GET /health/ready": { body: never; response: unknown };
 }

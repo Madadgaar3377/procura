@@ -63,6 +63,12 @@ export function proxy(request: NextRequest) {
   if (request.nextUrl.protocol === 'https:') {
     response.headers.set('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
   }
+  if (pathname.startsWith('/verify/')) {
+    // Individual verification results are never indexed, cached or leaked via Referer.
+    response.headers.set('X-Robots-Tag', 'noindex, nofollow, noarchive');
+    response.headers.set('Cache-Control', 'private, no-store');
+    response.headers.set('Referrer-Policy', 'no-referrer');
+  }
   if (query === 'ar' || query === 'en') {
     response.cookies.set('procura.locale', locale, {
       path: '/',
@@ -87,6 +93,8 @@ export const config = {
     '/faq',
     '/privacy',
     '/terms',
+    '/verify',
+    '/verify/:path*',
     '/supplier-portal',
     '/app',
     '/app/:path*',

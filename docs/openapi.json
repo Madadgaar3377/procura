@@ -22915,6 +22915,321 @@
         }
       }
     },
+    "/api/v1/public/documents/verify/{verification_code}": {
+      "get": {
+        "tags": [
+          "Document Verification"
+        ],
+        "summary": "Verify Document",
+        "operationId": "verify_document_api_v1_public_documents_verify__verification_code__get",
+        "parameters": [
+          {
+            "name": "verification_code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Verification Code"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicVerificationOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/public/documents/verify/{verification_code}/integrity": {
+      "post": {
+        "tags": [
+          "Document Verification"
+        ],
+        "summary": "Check Document Integrity",
+        "operationId": "check_document_integrity_api_v1_public_documents_verify__verification_code__integrity_post",
+        "parameters": [
+          {
+            "name": "verification_code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Verification Code"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IntegrityIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntegrityOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/document-verifications": {
+      "get": {
+        "tags": [
+          "Document Verification"
+        ],
+        "summary": "Admin List",
+        "operationId": "admin_list_api_v1_admin_document_verifications_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 120,
+              "default": "",
+              "title": "Q"
+            }
+          },
+          {
+            "name": "document_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "rfq",
+                    "quotation"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Document Type"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "valid",
+                    "superseded",
+                    "revoked"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 26,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AdminVerificationOut"
+                  },
+                  "title": "Response Admin List Api V1 Admin Document Verifications Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/document-verifications/{record_id}": {
+      "get": {
+        "tags": [
+          "Document Verification"
+        ],
+        "summary": "Admin Detail",
+        "operationId": "admin_detail_api_v1_admin_document_verifications__record_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "record_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Record Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminVerificationDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/document-verifications/{record_id}/revoke": {
+      "post": {
+        "tags": [
+          "Document Verification"
+        ],
+        "summary": "Admin Revoke",
+        "operationId": "admin_revoke_api_v1_admin_document_verifications__record_id__revoke_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "record_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Record Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevokeIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminVerificationOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/health/live": {
       "get": {
         "tags": [
@@ -23648,6 +23963,424 @@
         "additionalProperties": false,
         "type": "object",
         "title": "AdminUserUpdate"
+      },
+      "AdminVerificationDetail": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "verification_code": {
+            "type": "string",
+            "title": "Verification Code"
+          },
+          "verification_url": {
+            "type": "string",
+            "title": "Verification Url"
+          },
+          "document_type": {
+            "type": "string",
+            "title": "Document Type"
+          },
+          "document_id": {
+            "type": "string",
+            "title": "Document Id"
+          },
+          "public_reference": {
+            "type": "string",
+            "title": "Public Reference"
+          },
+          "revision": {
+            "type": "integer",
+            "title": "Revision"
+          },
+          "source_revision": {
+            "type": "integer",
+            "title": "Source Revision"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "issuer_org_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issuer Org Id"
+          },
+          "issuer_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issuer Name"
+          },
+          "issued_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Issued At"
+          },
+          "superseded_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Superseded At"
+          },
+          "superseded_by_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Superseded By Id"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          },
+          "revocation_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revocation Reason"
+          },
+          "backfilled": {
+            "type": "boolean",
+            "title": "Backfilled"
+          },
+          "document_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Sha256"
+          },
+          "fingerprint_count": {
+            "type": "integer",
+            "title": "Fingerprint Count"
+          },
+          "verification_count": {
+            "type": "integer",
+            "title": "Verification Count"
+          },
+          "last_verified_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Verified At"
+          },
+          "integrity_check_count": {
+            "type": "integer",
+            "title": "Integrity Check Count"
+          },
+          "last_integrity_check_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Integrity Check At"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "fingerprints": {
+            "items": {
+              "$ref": "#/components/schemas/FingerprintOut"
+            },
+            "type": "array",
+            "title": "Fingerprints"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/EventOut"
+            },
+            "type": "array",
+            "title": "Events"
+          },
+          "revisions": {
+            "items": {
+              "$ref": "#/components/schemas/AdminVerificationOut"
+            },
+            "type": "array",
+            "title": "Revisions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "verification_code",
+          "verification_url",
+          "document_type",
+          "document_id",
+          "public_reference",
+          "revision",
+          "source_revision",
+          "status",
+          "issuer_org_id",
+          "issuer_name",
+          "issued_at",
+          "superseded_at",
+          "superseded_by_id",
+          "revoked_at",
+          "revocation_reason",
+          "backfilled",
+          "document_sha256",
+          "fingerprint_count",
+          "verification_count",
+          "last_verified_at",
+          "integrity_check_count",
+          "last_integrity_check_at",
+          "created_at",
+          "fingerprints",
+          "events",
+          "revisions"
+        ],
+        "title": "AdminVerificationDetail"
+      },
+      "AdminVerificationOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "verification_code": {
+            "type": "string",
+            "title": "Verification Code"
+          },
+          "verification_url": {
+            "type": "string",
+            "title": "Verification Url"
+          },
+          "document_type": {
+            "type": "string",
+            "title": "Document Type"
+          },
+          "document_id": {
+            "type": "string",
+            "title": "Document Id"
+          },
+          "public_reference": {
+            "type": "string",
+            "title": "Public Reference"
+          },
+          "revision": {
+            "type": "integer",
+            "title": "Revision"
+          },
+          "source_revision": {
+            "type": "integer",
+            "title": "Source Revision"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "issuer_org_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issuer Org Id"
+          },
+          "issuer_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issuer Name"
+          },
+          "issued_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Issued At"
+          },
+          "superseded_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Superseded At"
+          },
+          "superseded_by_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Superseded By Id"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          },
+          "revocation_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revocation Reason"
+          },
+          "backfilled": {
+            "type": "boolean",
+            "title": "Backfilled"
+          },
+          "document_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Sha256"
+          },
+          "fingerprint_count": {
+            "type": "integer",
+            "title": "Fingerprint Count"
+          },
+          "verification_count": {
+            "type": "integer",
+            "title": "Verification Count"
+          },
+          "last_verified_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Verified At"
+          },
+          "integrity_check_count": {
+            "type": "integer",
+            "title": "Integrity Check Count"
+          },
+          "last_integrity_check_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Integrity Check At"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "verification_code",
+          "verification_url",
+          "document_type",
+          "document_id",
+          "public_reference",
+          "revision",
+          "source_revision",
+          "status",
+          "issuer_org_id",
+          "issuer_name",
+          "issued_at",
+          "superseded_at",
+          "superseded_by_id",
+          "revoked_at",
+          "revocation_reason",
+          "backfilled",
+          "document_sha256",
+          "fingerprint_count",
+          "verification_count",
+          "last_verified_at",
+          "integrity_check_count",
+          "last_integrity_check_at",
+          "created_at"
+        ],
+        "title": "AdminVerificationOut"
       },
       "AliasInput": {
         "properties": {
@@ -28664,6 +29397,43 @@
         ],
         "title": "EmailOTPVerify"
       },
+      "EventOut": {
+        "properties": {
+          "event": {
+            "type": "string",
+            "title": "Event"
+          },
+          "actor_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor User Id"
+          },
+          "detail": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Detail"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "event",
+          "actor_user_id",
+          "detail",
+          "created_at"
+        ],
+        "title": "EventOut"
+      },
       "ExtractedLineIn": {
         "properties": {
           "description": {
@@ -28998,6 +29768,35 @@
           "label"
         ],
         "title": "Feature"
+      },
+      "FingerprintOut": {
+        "properties": {
+          "sha256": {
+            "type": "string",
+            "title": "Sha256"
+          },
+          "variant": {
+            "type": "string",
+            "title": "Variant"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "title": "Size Bytes"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "sha256",
+          "variant",
+          "size_bytes",
+          "created_at"
+        ],
+        "title": "FingerprintOut"
       },
       "GuestAccess": {
         "properties": {
@@ -29907,6 +30706,50 @@
           "reason"
         ],
         "title": "IndustryTaxonomyReviewCandidate"
+      },
+      "IntegrityIn": {
+        "properties": {
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{64}$",
+            "title": "Sha256"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "sha256"
+        ],
+        "title": "IntegrityIn"
+      },
+      "IntegrityOut": {
+        "properties": {
+          "integrity": {
+            "type": "string",
+            "enum": [
+              "match",
+              "no_match",
+              "unavailable"
+            ],
+            "title": "Integrity"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "valid",
+              "superseded",
+              "revoked"
+            ],
+            "title": "Status"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "integrity",
+          "status"
+        ],
+        "title": "IntegrityOut"
       },
       "InvitationOut": {
         "properties": {
@@ -36576,6 +37419,90 @@
         ],
         "title": "PublicSupplierProductPage"
       },
+      "PublicVerificationOut": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "valid",
+              "superseded",
+              "revoked"
+            ],
+            "title": "Status"
+          },
+          "document_type": {
+            "type": "string",
+            "enum": [
+              "rfq",
+              "quotation"
+            ],
+            "title": "Document Type"
+          },
+          "public_reference": {
+            "type": "string",
+            "title": "Public Reference"
+          },
+          "verification_code": {
+            "type": "string",
+            "title": "Verification Code"
+          },
+          "issued_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Issued At"
+          },
+          "revision": {
+            "type": "integer",
+            "title": "Revision"
+          },
+          "issuing_platform": {
+            "type": "string",
+            "title": "Issuing Platform"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          },
+          "superseded_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Superseded At"
+          },
+          "integrity_check_available": {
+            "type": "boolean",
+            "title": "Integrity Check Available"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "status",
+          "document_type",
+          "public_reference",
+          "verification_code",
+          "issued_at",
+          "revision",
+          "issuing_platform",
+          "integrity_check_available"
+        ],
+        "title": "PublicVerificationOut",
+        "description": "Everything the public may learn about an issued document. Nothing commercial."
+      },
       "PublicationPreferences": {
         "properties": {
           "fields": {
@@ -39738,6 +40665,22 @@
           "matching_summary"
         ],
         "title": "RevisionOut"
+      },
+      "RevokeIn": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 10,
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "title": "RevokeIn"
       },
       "RowDecision": {
         "properties": {

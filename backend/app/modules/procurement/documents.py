@@ -105,7 +105,10 @@ def _party(ctx: _Ctx, label: str, lines: list[str]):
     return table
 
 
-def render(spec: dict, *, lang: str = 'en') -> bytes:
+def render(spec: dict, *, lang: str = 'en', verification=None, draft: bool = False) -> bytes:
+    """verification/draft are only passed by the authorized RFQ and quotation endpoints; public
+    builder output never carries a verification code."""
+    from app.modules.verification.pdf import build_options, draw_footer_line, verification_panel
     ctx = _Ctx(lang)
     buffer = BytesIO()
     width = A4[0] - 30 * mm
@@ -120,6 +123,7 @@ def render(spec: dict, *, lang: str = 'en') -> bytes:
         canvas.drawString(15 * mm, 13 * mm, _shape_text(spec.get('reference', ''), ctx.arabic))
         canvas.restoreState()
         page_footer(canvas, doc, arabic=ctx.arabic)
+        draw_footer_line(canvas, verification, lang='ar' if ctx.arabic else 'en', draft=draft)
 
     doc = SimpleDocTemplate(buffer, pagesize=A4, leftMargin=15 * mm, rightMargin=15 * mm, topMargin=14 * mm, bottomMargin=18 * mm,
                             title=f"{spec['title']} {spec.get('reference', '')}", author='Procumaterial')
@@ -215,7 +219,9 @@ def render(spec: dict, *, lang: str = 'en') -> bytes:
         sig.setStyle(TableStyle([('LINEBELOW', (0, 0), (-1, 0), 0.6, LABEL), ('LEFTPADDING', (0, 0), (-1, -1), 4), ('RIGHTPADDING', (0, 0), (-1, -1), 10)]))
         story += [Spacer(1, 8 * mm), KeepTogether(sig)]
 
-    doc.build(story, onFirstPage=decorate, onLaterPages=decorate)
+    if verification is not None:
+        story.append(verification_panel(verification, width=width, lang='ar' if ctx.arabic else 'en'))
+    doc.build(story, onFirstPage=decorate, onLaterPages=decorate, **build_options(verification))
     return buffer.getvalue()
 
 

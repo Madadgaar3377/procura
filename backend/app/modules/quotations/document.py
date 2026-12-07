@@ -168,7 +168,8 @@ def quotation_document(db, quote, lines):
     }
 
 
-def build_quotation_pdf(doc: dict, *, lang: str = 'en', template_key: str | None = None, logo=None) -> bytes:
+def build_quotation_pdf(doc: dict, *, lang: str = 'en', template_key: str | None = None, logo=None,
+                        verification=None, draft: bool = False) -> bytes:
     """Render a professional bilingual (EN/AR + RTL) quotation PDF."""
     arabic = (lang or 'en').lower() == 'ar'
     tpl = QUOTATION_TEMPLATES.get(template_key or doc.get('template_key') or 'standard_v1', QUOTATION_TEMPLATES['standard_v1'])
@@ -424,6 +425,12 @@ def build_quotation_pdf(doc: dict, *, lang: str = 'en', template_key: str | None
         story.append(P('\n'.join(term_lines)))
 
     from app.modules.procurement.branding import page_footer
-    footer = lambda canvas, document: page_footer(canvas, document, arabic=arabic)
-    pdf.build(story, onFirstPage=footer, onLaterPages=footer)
+    from app.modules.verification.pdf import build_options, draw_footer_line, verification_panel
+    if verification is not None:
+        story.append(verification_panel(verification, width=A4[0] - 28 * mm, lang='ar' if arabic else 'en'))
+
+    def footer(canvas, document):
+        page_footer(canvas, document, arabic=arabic)
+        draw_footer_line(canvas, verification, lang='ar' if arabic else 'en', draft=draft)
+    pdf.build(story, onFirstPage=footer, onLaterPages=footer, **build_options(verification))
     return buf.getvalue()

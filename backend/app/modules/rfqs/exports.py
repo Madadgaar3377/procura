@@ -208,7 +208,8 @@ def build_rfq_excel(rfq: RFQ, grouped: list[dict], *, buyer=None) -> bytes:
     return buf.getvalue()
 
 
-def build_rfq_pdf(rfq: RFQ, grouped: list[dict], *, buyer=None, logo=None, lang: str = 'en', attachments: list[str] | None = None) -> bytes:
+def build_rfq_pdf(rfq: RFQ, grouped: list[dict], *, buyer=None, logo=None, lang: str = 'en', attachments: list[str] | None = None,
+                  verification=None, draft: bool = False) -> bytes:
     from app.modules.procurement.branding import business_datetime
     from app.modules.quotations.document import _ensure_unicode_font, _shape_text
     from reportlab.lib.enums import TA_RIGHT
@@ -312,8 +313,14 @@ def build_rfq_pdf(rfq: RFQ, grouped: list[dict], *, buyer=None, logo=None, lang:
             story.append(Spacer(1, 5))
 
     from app.modules.procurement.branding import page_footer
-    footer = lambda canvas, document: page_footer(canvas, document, arabic=lang == 'ar')
-    doc.build(story, onFirstPage=footer, onLaterPages=footer)
+    from app.modules.verification.pdf import build_options, draw_footer_line, verification_panel
+    if verification is not None:
+        story.append(verification_panel(verification, width=A4[0] - 32 * mm, lang=lang))
+
+    def footer(canvas, document):
+        page_footer(canvas, document, arabic=lang == 'ar')
+        draw_footer_line(canvas, verification, lang=lang, draft=draft)
+    doc.build(story, onFirstPage=footer, onLaterPages=footer, **build_options(verification))
     return buf.getvalue()
 
 
@@ -351,8 +358,12 @@ def export_rfq_pdf(
         StoredFile.entity_type == 'rfq', StoredFile.entity_id == rfq.id,
         StoredFile.status == 'available', StoredFile.deleted_at.is_(None))).all()]
     attachments.extend(record.get('filename', '') for record in (rfq.attachment_records or []) if record.get('filename'))
-    content = build_rfq_pdf(rfq, grouped, buyer=buyer,
-        logo=organization_logo(db, buyer, max_width=48*mm, max_height=18*mm), lang=lang, attachments=attachments)
+    logo = organization_logo(db, buyer, max_width=48*mm, max_height=18*mm)
+    from app.modules.verification.service import issue_pdf
+    # Published RFQs carry a verification code, link and QR; drafts are marked as not issued.
+    content = issue_pdf(db, 'rfq', rfq, lambda stamp: build_rfq_pdf(
+        rfq, grouped, buyer=buyer, logo=logo, lang=lang, attachments=attachments, verification=stamp, draft=stamp is None),
+        f'rfq-export:{lang}', actor=user)
     safe_ref = Path(rfq.reference or rfq.id).name.replace(' ', '_')
     return StreamingResponse(
         BytesIO(content),

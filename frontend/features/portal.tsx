@@ -14,6 +14,7 @@ import {AdminCompanies,Verification,Taxonomy,Imports,AdminMembership,ContactInbo
 import BusinessDashboard from '@/features/dashboard/workspace';
 import AdminDashboard from '@/features/admin/dashboard';
 import AdminUsers from '@/features/admin/users';
+import DocumentVerificationAdmin from '@/features/admin/document-verification';
 import Notifications from '@/features/notifications/workspace';
 import AdminNotificationDashboard from '@/features/notifications/admin-dashboard';
 import Settings from '@/features/auth/settings';
@@ -70,6 +71,7 @@ export default function LivePortal({role,current,entity}:{role:'buyer'|'supplier
   if(current==='supplier-import'||current==='material-import')return <Imports kind={current==='supplier-import'?'suppliers':'materials'}/>;
   if(current==='membership')return <AdminMembership/>;
   if(current==='audit')return <Audit/>;
+  if(current==='document-verification')return <DocumentVerificationAdmin/>;
  }
  return <><Heading title={current==='reports'?t('Activity reporting'):current.replaceAll('-',' ')}/><div className="panel"><h2>{t("This workflow is not yet available")}</h2><p>{current==='roles'?t('Role administration needs a backend contract and member acceptance workflow.'):current==='reports'?t('Historical reporting and exports require additional authorized aggregate APIs.'):t('This page requires additional backend functionality.')}</p><Link href={`/app/${role}/dashboard`}>{t("Return to overview")}</Link></div></>;
 }

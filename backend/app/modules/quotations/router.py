@@ -160,8 +160,12 @@ def export_quote_pdf(
     doc = quotation_document(db, quote, lines)
     from app.modules.procurement.branding import organization_logo
     from reportlab.lib.units import mm
-    pdf_bytes = build_quotation_pdf(doc, lang=lang, template_key=template_key,
-        logo=organization_logo(db, db.get(Organization, quote.supplier_org_id), max_width=48*mm, max_height=18*mm))
+    logo = organization_logo(db, db.get(Organization, quote.supplier_org_id), max_width=48*mm, max_height=18*mm)
+    from app.modules.verification.service import issue_pdf
+    # Submitted quotations (automatic or manual) carry a verification code; drafts do not.
+    pdf_bytes = issue_pdf(db, 'quotation', quote, lambda stamp: build_quotation_pdf(
+        doc, lang=lang, template_key=template_key, logo=logo, verification=stamp, draft=stamp is None),
+        f"quotation-export:{(template_key or 'standard')[:20]}:{'ar' if lang == 'ar' else 'en'}", actor=user)
     safe_ref = ''.join(ch if ch.isalnum() or ch in {'-', '_'} else '_' for ch in str(doc.get('quotation_reference') or quote.id))
     filename = f'Quotation-{safe_ref}-{lang}.pdf'
     return StreamingResponse(
