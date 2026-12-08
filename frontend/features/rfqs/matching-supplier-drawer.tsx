@@ -7,8 +7,9 @@ import {
   IconMapPin, IconPhone, IconSend, IconWorld,
 } from '@tabler/icons-react';
 import {
-  allowedActions, bestMatchType, deliveryLabel, FALLBACK_NOTICE, invitationKey, INVITATION_LABELS, isPotential, isProductMatch,
-  isSubmitted, locationCoverage, LOCATION_KIND_LABELS, MATCH_LABELS, type Match, type SupplierAction,
+  allowedActions, bestMatchType, deliveryLabel, invitationKey, INVITATION_LABELS, isPotential, isProductMatch,
+  isSubmitted, locationCoverage, LOCATION_KIND_LABELS, MATCH_LABELS, MATCH_METHOD_LABELS, MATCH_TYPE_ORDER, reviewNotice,
+  type Match, type SupplierAction,
 } from './matching-model';
 import { BRAND_LABELS, brandStatus, CompanyMark, MatchBadge, type ActionContext } from './matching-ui';
 import { formatDate, type Translate } from './matching-panels';
@@ -26,7 +27,10 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
 export function SupplierDetails({ match, city, tr, arabic }: { match: Match; city?: string | null; tr: Translate; arabic: boolean }) {
   const product = isProductMatch(match);
   const potential = isPotential(match);
-  const lines = match.item_matches || [];
+  // Strongest evidence first: exact, fuzzy, potential product, subcategory, main category.
+  const lines = [...(match.item_matches || [])].sort((a, b) =>
+    MATCH_TYPE_ORDER.indexOf(a.match_type) - MATCH_TYPE_ORDER.indexOf(b.match_type) || (a.line_number || 0) - (b.line_number || 0));
+  const notice = reviewNotice(match);
   const type = bestMatchType(match);
   const location = locationCoverage(match, city);
   const brand = brandStatus(match);
@@ -41,7 +45,7 @@ export function SupplierDetails({ match, city, tr, arabic }: { match: Match; cit
   ].filter(Boolean) as { icon: ReactNode; label: string; value: ReactNode }[];
   const reason = product
     ? `${tr('Lists the requested product in its own product data for')} ${lines.filter(line => line.availability_confirmed).length || match.matched_item_count || 0} ${tr('of the RFQ items.')}`
-    : potential ? tr(FALLBACK_NOTICE) : tr('Does not meet all RFQ requirements');
+    : potential ? tr(notice) : tr('Does not meet all RFQ requirements');
   return <div className={styles.drawerContent}>
     <div className={styles.drawerIdentity}>
       <CompanyMark name={match.supplier_name} logo={match.logo_url} size="lg"/>
@@ -57,7 +61,7 @@ export function SupplierDetails({ match, city, tr, arabic }: { match: Match; cit
     </div>
 
     {potential && <p className={styles.callout} data-tone="warning"><IconAlertCircle size={16}/>
-      <span>{tr(FALLBACK_NOTICE)} {tr('Potential suppliers are never invited automatically. Invite only after reviewing the supplier.')}</span></p>}
+      <span>{tr(notice)} {tr('Potential suppliers are never invited automatically. Invite only after reviewing the supplier.')}</span></p>}
     {match.invitation_review_required && <p className={styles.callout} data-tone="warning"><IconAlertCircle size={16}/>
       <span>{tr('Earlier invitation retained; current eligibility needs review.')}</span></p>}
 
@@ -83,10 +87,20 @@ export function SupplierDetails({ match, city, tr, arabic }: { match: Match; cit
             <span className={styles.tag} data-type={line.match_type}>{tr(line.match_label)}</span>
           </div>
           <dl className={styles.lineFacts}>
+            <Fact label={tr('Requested')}>{line.rfq_description}</Fact>
             <Fact label={tr('Supplier product')}>{line.supplier_product || <span className={styles.muted}>{tr('Product availability not confirmed')}</span>}</Fact>
+            {line.match_method && MATCH_METHOD_LABELS[line.match_method] && <Fact label={tr('Matching evidence')}>{tr(MATCH_METHOD_LABELS[line.match_method])}</Fact>}
             {line.category && <Fact label={tr('Category')}>{line.category}</Fact>}
             {line.supplier_product && line.evidence_source && <Fact label={tr('Evidence')}>{tr(line.evidence_source)}</Fact>}
           </dl>
+          {(line.matched_keywords?.length || line.missing_keywords?.length) ? <div className={styles.keywordList} aria-label={tr('Requested product words')}>
+            {(line.matched_keywords || []).map(word => <span key={`m-${word}`} className={styles.keyword}>{word}</span>)}
+            {(line.missing_keywords || []).map(word => <span key={`x-${word}`} className={styles.keyword} data-missing title={tr('Not found in the supplier product')}>{word}</span>)}
+          </div> : null}
+          {line.why?.length ? <>
+            <h4 className={styles.whyTitle}>{tr('Why this supplier matched')}</h4>
+            <ul className={styles.whyList}>{line.why.map(text => <li key={text}>{text}</li>)}</ul>
+          </> : null}
           {line.unconfirmed_terms && <small className={styles.muted}>{tr('Not found in any supplier product data; confirm in the quotation')}: {line.unconfirmed_terms}</small>}
           {!line.availability_confirmed && line.related_product && <small className={styles.muted}>{tr('Related listing')}: {line.related_product}</small>}
         </li>)}

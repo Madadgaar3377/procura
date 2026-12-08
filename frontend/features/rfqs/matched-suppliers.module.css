@@ -236,6 +236,7 @@
 .tag { display: inline-flex; align-items: center; padding: 2px 9px; border: 1px solid transparent; border-radius: 6px; font-size: 11.5px; font-weight: 650; line-height: 1.6; white-space: nowrap; }
 .tag[data-type="exact_product"] { background: var(--green-soft); border-color: #cde9db; color: var(--green); }
 .tag[data-type="fuzzy_product"] { background: #eef8f6; border-color: #cfe9e3; color: #0f6b5c; }
+.tag[data-type="potential_product"] { background: #fff7ed; border-color: #fed7aa; color: #b45309; }
 .tag[data-type="subcategory"] { background: var(--brand-soft); border-color: var(--brand-line); color: var(--brand); }
 .tag[data-type="main_category"] { background: var(--amber-soft); border-color: #f3dfb8; color: var(--amber); }
 .tag[data-type="none"] { background: #f1f5f9; color: var(--muted); }
@@ -423,3 +424,11 @@
 @media (prefers-reduced-motion: reduce) {
   .workspace *, .sheet, .sheet * { animation: none !important; transition: none !important; }
 }
+
+/* "Why this supplier matched": evidence for one RFQ line, from saved matching records. */
+.whyTitle { margin: 10px 0 0; font-size: 12px; font-weight: 600; color: var(--text, inherit); }
+.whyList { margin: 4px 0 0; padding-inline-start: 18px; display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+.whyList li::marker { color: var(--brand); }
+.keywordList { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.keyword { font-size: 12px; padding: 1px 8px; border-radius: 999px; background: var(--green-soft); color: var(--green); }
+.keyword[data-missing] { background: #f1f5f9; color: var(--muted); text-decoration: line-through; }

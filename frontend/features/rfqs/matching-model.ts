@@ -11,15 +11,35 @@ export const isPotential = (match: Match) => match.status === 'potential';
 export const isRecommended = isProductMatch;
 export type ItemMatch = NonNullable<Match['item_matches']>[number];
 export const MATCH_LABELS: Record<string, string> = {
-  exact_product: 'Exact Product Match', fuzzy_product: 'Fuzzy Product Match',
+  exact_product: 'Exact Product Match', fuzzy_product: 'Fuzzy Product Match', potential_product: 'Potential Product Match',
   subcategory: 'Subcategory Match', main_category: 'Main Category Match',
 };
+/** Strongest first; also the default display order of match types. */
+export const MATCH_TYPE_ORDER = ['exact_product', 'fuzzy_product', 'potential_product', 'subcategory', 'main_category'] as const;
 export const FALLBACK_NOTICE = 'Relevant supplier category found. Requested product availability is not confirmed.';
-/** Strongest per-line match type for a supplier row: exact > fuzzy > subcategory > main category. */
+export const POTENTIAL_PRODUCT_NOTICE = 'Related supplier product found. It is not confirmed to be the requested product; review it before inviting the supplier.';
+/** Strongest per-line match type for a supplier row: exact > fuzzy > potential product > subcategory > main category. */
 export function bestMatchType(match: Match): string | null {
   const types = (match.item_matches || []).map(row => row.match_type);
-  return ['exact_product', 'fuzzy_product', 'subcategory', 'main_category'].find(type => types.includes(type as ItemMatch['match_type'])) || null;
+  return MATCH_TYPE_ORDER.find(type => types.includes(type as ItemMatch['match_type'])) || null;
 }
+/** Review notice for a potential supplier: related product evidence or category only. */
+export const reviewNotice = (match: Match) =>
+  (match.item_matches || []).some(line => line.match_type === 'potential_product')
+  && !(match.item_matches || []).some(line => line.match_type === 'subcategory' || line.match_type === 'main_category')
+    ? POTENTIAL_PRODUCT_NOTICE : FALLBACK_NOTICE;
+/** Matching evidence wording for one line (backend match_method), never a confidence percentage. */
+export const MATCH_METHOD_LABELS: Record<string, string> = {
+  exact_material_link: 'Approved link to the requested Material Master product',
+  exact_description: 'Identical product description',
+  normalized_description: 'Same product words (case, punctuation, plurals, word order)',
+  approved_alias: 'Approved product alias',
+  fuzzy_description: 'Different wording or spelling of the product',
+  relaxed_description: 'Same kind of product; some requested words not found',
+  potential_description: 'Related product sharing identity words',
+  subcategory: 'Approved subcategory capability',
+  main_category: 'Approved main category capability',
+};
 export const isSubmitted = (status?: string | null) =>
   ['submitted', 'shortlisted', 'awarded', 'rejected'].includes(status || '');
 
@@ -40,12 +60,13 @@ export function eligibilityReason(match: Match): string {
   return 'requirements';
 }
 
-export type MatchEvidence = 'material' | 'description' | 'subcategory' | 'category' | null;
+export type MatchEvidence = 'material' | 'description' | 'related' | 'subcategory' | 'category' | null;
 
 export function matchEvidence(match: Match): MatchEvidence {
   // match_strength is computed by the backend from persisted evidence markers.
   if (match.match_strength === 'exact') return 'material';
   if (match.match_strength === 'product') return 'description';
+  if (match.match_strength === 'potential') return 'related';
   if (match.match_strength === 'capability') return 'subcategory';
   if (match.match_strength === 'broad') return 'category';
   const levels = match.match_levels || [];
@@ -107,7 +128,8 @@ export const activeFilterCount = (query: SupplierQuery) => FILTER_KEYS.filter(ke
 
 // Server-side filter values (see matching/rfqs/{id}/results).
 export const MATCH_TYPE_FILTERS: Record<string, string> = {
-  exact: 'Exact Product Match', product: 'Fuzzy Product Match', capability: 'Subcategory Match', broad: 'Main Category Match',
+  exact: 'Exact Product Match', product: 'Fuzzy Product Match', potential: 'Potential Product Match',
+  capability: 'Subcategory Match', broad: 'Main Category Match',
 };
 export const QUOTATION_FILTERS: Record<string, string> = {
   received: 'Quotation received', saved_price: 'Saved price available', manual: 'Manual pricing required',

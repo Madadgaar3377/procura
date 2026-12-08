@@ -163,10 +163,23 @@ class ItemMatchDetail(ResponseModel):
     item_id: str
     line_number: int | None = None
     rfq_description: str
-    match_type: Literal['exact_product', 'fuzzy_product', 'subcategory', 'main_category']
+    match_type: Literal['exact_product', 'fuzzy_product', 'potential_product', 'subcategory', 'main_category']
     match_label: str
     supplier_product: str = ''
     evidence_source: str = ''
+    # How the supplier product was matched (exact_material_link, exact_description, normalized_description,
+    # fuzzy_description, relaxed_description, potential_description, subcategory, main_category).
+    match_method: str | None = None
+    matched_keywords: list[str] = Field(default_factory=list)
+    missing_keywords: list[str] = Field(default_factory=list)
+    # pg_trgm-compatible trigram similarity of the RFQ description and the supplier product.
+    similarity: float | None = None
+    # Suppliers holding the identical imported product record (1 = supplier specific).
+    evidence_shared_by: int | None = None
+    category_compatibility: str | None = None
+    classification_warning: str | None = None
+    # Plain-language "why this supplier matched", built from the saved evidence only.
+    why: list[str] = Field(default_factory=list)
     category: str | None = None
     coverage: float | None = None
     location: str | None = None
@@ -183,9 +196,10 @@ class ItemMatchSummary(ResponseModel):
     item_id: str
     line_number: int | None = None
     description: str
-    stage: Literal['product', 'subcategory', 'main_category', 'no_match']
+    stage: Literal['product', 'subcategory', 'main_category', 'potential_product', 'no_match']
     exact_product_matches: int = 0
     fuzzy_product_matches: int = 0
+    potential_product_matches: int = 0
     fallback_suppliers: int = 0
     explanation: str
 
@@ -381,6 +395,7 @@ class MatchResults(ResponseModel):
     # Database totals across every page (strongest level per supplier).
     exact_material_matches: int = 0
     product_description_matches: int = 0
+    potential_product_matches: int = 0
     subcategory_matches: int = 0
     main_category_matches: int = 0
     excluded_suppliers: int = 0
@@ -514,8 +529,37 @@ class RematchPreviewOut(ResponseModel):
     examples_new: list[str] = Field(default_factory=list)
     items: list[dict] = Field(default_factory=list)
     product_evidence_examples: list[dict] = Field(default_factory=list)
+    # Per supplier comparison of saved versus proposed results (dry run).
+    match_type_counts: dict = Field(default_factory=dict)
+    newly_discovered: list[dict] = Field(default_factory=list)
+    removed: list[dict] = Field(default_factory=list)
+    downgraded: list[dict] = Field(default_factory=list)
+    upgraded: list[dict] = Field(default_factory=list)
+    exclusion_reasons: dict = Field(default_factory=dict)
+    invitations_that_would_be_created: int = 0
     applied: bool = False
     invitations_sent: int = 0
+
+
+class SupplierTraceOut(ResponseModel):
+    """Admin only: why one supplier was or was not matched to each RFQ line (computed live, not stored)."""
+    rfq_id: str
+    rfq_reference: str
+    supplier_org_id: str
+    supplier_name: str | None = None
+    saved_status: str | None = None
+    invitation_status: str | None = None
+    records: list[dict] = Field(default_factory=list)
+
+
+class MatchingEvaluationOut(ResponseModel):
+    """Admin only: bounded structured evaluation records for every RFQ line (computed live)."""
+    rfq_id: str
+    rfq_reference: str
+    limit_per_line: int
+    items: list[dict] = Field(default_factory=list)
+    records: list[dict] = Field(default_factory=list)
+    matching_ms: float = 0.0
 
 
 class MatchingRerunOut(ResponseModel):

@@ -12889,7 +12889,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "pattern": "^(exact|product|capability|broad)$"
+                  "pattern": "^(exact|product|potential|capability|broad)$"
                 },
                 {
                   "type": "null"
@@ -13235,6 +13235,125 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RematchPreviewOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/matching/admin/rfqs/{rfq_id}/supplier-trace": {
+      "get": {
+        "tags": [
+          "Supplier Matching"
+        ],
+        "summary": "Admin Supplier Trace",
+        "description": "Admin only: why one supplier was or was not matched to each RFQ line.\n\nRe-evaluated live with the current rules and rolled back: nothing is persisted, no\ninvitation or notification is created, and buyers never see these records.",
+        "operationId": "admin_supplier_trace_api_v1_matching_admin_rfqs__rfq_id__supplier_trace_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "rfq_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Rfq Id"
+            }
+          },
+          {
+            "name": "supplier_org_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "title": "Supplier Org Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupplierTraceOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/matching/admin/rfqs/{rfq_id}/evaluation": {
+      "get": {
+        "tags": [
+          "Supplier Matching"
+        ],
+        "summary": "Admin Matching Evaluation",
+        "description": "Admin only: bounded structured evaluation records (strongest first) for every RFQ line.\n\nComputed live and rolled back; records are not stored, so diagnostic retention is bounded\nby the request itself and production logs are not used.",
+        "operationId": "admin_matching_evaluation_api_v1_matching_admin_rfqs__rfq_id__evaluation_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "rfq_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Rfq Id"
+            }
+          },
+          {
+            "name": "limit_per_line",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit Per Line"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MatchingEvaluationOut"
                 }
               }
             }
@@ -31176,6 +31295,7 @@
             "enum": [
               "exact_product",
               "fuzzy_product",
+              "potential_product",
               "subcategory",
               "main_category"
             ],
@@ -31194,6 +31314,82 @@
             "type": "string",
             "title": "Evidence Source",
             "default": ""
+          },
+          "match_method": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Match Method"
+          },
+          "matched_keywords": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Matched Keywords"
+          },
+          "missing_keywords": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missing Keywords"
+          },
+          "similarity": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Similarity"
+          },
+          "evidence_shared_by": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Shared By"
+          },
+          "category_compatibility": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category Compatibility"
+          },
+          "classification_warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Classification Warning"
+          },
+          "why": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Why"
           },
           "category": {
             "anyOf": [
@@ -31315,6 +31511,7 @@
               "product",
               "subcategory",
               "main_category",
+              "potential_product",
               "no_match"
             ],
             "title": "Stage"
@@ -31327,6 +31524,11 @@
           "fuzzy_product_matches": {
             "type": "integer",
             "title": "Fuzzy Product Matches",
+            "default": 0
+          },
+          "potential_product_matches": {
+            "type": "integer",
+            "title": "Potential Product Matches",
             "default": 0
           },
           "fallback_suppliers": {
@@ -31760,6 +31962,11 @@
           "product_description_matches": {
             "type": "integer",
             "title": "Product Description Matches",
+            "default": 0
+          },
+          "potential_product_matches": {
+            "type": "integer",
+            "title": "Potential Product Matches",
             "default": 0
           },
           "subcategory_matches": {
@@ -32575,6 +32782,51 @@
           "score"
         ],
         "title": "MatchingEligibleSupplierDiagnostic"
+      },
+      "MatchingEvaluationOut": {
+        "properties": {
+          "rfq_id": {
+            "type": "string",
+            "title": "Rfq Id"
+          },
+          "rfq_reference": {
+            "type": "string",
+            "title": "Rfq Reference"
+          },
+          "limit_per_line": {
+            "type": "integer",
+            "title": "Limit Per Line"
+          },
+          "items": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "records": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Records"
+          },
+          "matching_ms": {
+            "type": "number",
+            "title": "Matching Ms",
+            "default": 0.0
+          }
+        },
+        "type": "object",
+        "required": [
+          "rfq_id",
+          "rfq_reference",
+          "limit_per_line"
+        ],
+        "title": "MatchingEvaluationOut",
+        "description": "Admin only: bounded structured evaluation records for every RFQ line (computed live)."
       },
       "MatchingItemDiagnostic": {
         "properties": {
@@ -40258,6 +40510,53 @@
             "type": "array",
             "title": "Product Evidence Examples"
           },
+          "match_type_counts": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Match Type Counts"
+          },
+          "newly_discovered": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Newly Discovered"
+          },
+          "removed": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Removed"
+          },
+          "downgraded": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Downgraded"
+          },
+          "upgraded": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Upgraded"
+          },
+          "exclusion_reasons": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Exclusion Reasons"
+          },
+          "invitations_that_would_be_created": {
+            "type": "integer",
+            "title": "Invitations That Would Be Created",
+            "default": 0
+          },
           "applied": {
             "type": "boolean",
             "title": "Applied",
@@ -42007,6 +42306,71 @@
         },
         "type": "object",
         "title": "SupplierReviewAction"
+      },
+      "SupplierTraceOut": {
+        "properties": {
+          "rfq_id": {
+            "type": "string",
+            "title": "Rfq Id"
+          },
+          "rfq_reference": {
+            "type": "string",
+            "title": "Rfq Reference"
+          },
+          "supplier_org_id": {
+            "type": "string",
+            "title": "Supplier Org Id"
+          },
+          "supplier_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supplier Name"
+          },
+          "saved_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Saved Status"
+          },
+          "invitation_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invitation Status"
+          },
+          "records": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Records"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rfq_id",
+          "rfq_reference",
+          "supplier_org_id"
+        ],
+        "title": "SupplierTraceOut",
+        "description": "Admin only: why one supplier was or was not matched to each RFQ line (computed live, not stored)."
       },
       "SupplierTradeMappingIn": {
         "properties": {

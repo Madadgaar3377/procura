@@ -654,6 +654,12 @@
   "matching/admin/rfqs/{rfq_id}/rematch-apply": [
     "POST"
   ],
+  "matching/admin/rfqs/{rfq_id}/supplier-trace": [
+    "GET"
+  ],
+  "matching/admin/rfqs/{rfq_id}/evaluation": [
+    "GET"
+  ],
   "matching/rfqs/{rfq_id}/quotations-summary": [
     "GET"
   ],

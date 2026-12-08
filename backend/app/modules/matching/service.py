@@ -39,10 +39,11 @@ log = logging.getLogger(__name__)
 LEVEL_EXACT = 'exact material'
 LEVEL_ALIAS = 'product alias'
 LEVEL_FAMILY = 'product family'
+LEVEL_POTENTIAL = 'potential product'
 LEVEL_SUB = 'subcategory'
 LEVEL_MAIN = 'main category'
 LEVEL_AI = 'AI-assisted semantic match'
-LEVEL_ORDER = (LEVEL_EXACT, LEVEL_ALIAS, LEVEL_FAMILY, LEVEL_SUB, LEVEL_MAIN, LEVEL_AI)
+LEVEL_ORDER = (LEVEL_EXACT, LEVEL_ALIAS, LEVEL_FAMILY, LEVEL_POTENTIAL, LEVEL_SUB, LEVEL_MAIN, LEVEL_AI)
 PRODUCT_LEVELS = frozenset({LEVEL_EXACT, LEVEL_ALIAS, LEVEL_FAMILY})
 # Product matches (stage 1). 'potential' (category fallback) is shown separately and never auto-invited.
 MATCHED_STATUSES = ('eligible', 'partial')
@@ -50,6 +51,7 @@ LEVEL_MARKER = {
     LEVEL_EXACT: 'exact_material_item:',
     LEVEL_ALIAS: 'alias_item:',
     LEVEL_FAMILY: 'family_item:',
+    LEVEL_POTENTIAL: 'potential_product_item:',
     LEVEL_SUB: 'exact_subcategory_item:',
     LEVEL_MAIN: 'main_category_item:',
     LEVEL_AI: 'ai_semantic_item:',
@@ -58,6 +60,7 @@ LEVEL_LABEL = {
     LEVEL_EXACT: 'Approved exact material capability',
     LEVEL_ALIAS: 'Approved product alias match',
     LEVEL_FAMILY: 'Approved product family match',
+    LEVEL_POTENTIAL: 'Related supplier product (identity not confirmed)',
     LEVEL_SUB: 'Approved exact subcategory capability',
     LEVEL_MAIN: 'Approved main category capability',
     LEVEL_AI: 'AI-assisted semantic match based on verified supplier profile',

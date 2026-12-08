@@ -243,6 +243,16 @@ class Settings(BaseSettings):
     # An imported product list repeated verbatim for more suppliers than this is a
     # category template (copied from the Material Master), not supplier product evidence.
     matching_shared_list_max_suppliers: int = Field(default=10, ge=1, le=1_000_000)
+    # ...but only when the shared list names at least this many products. A list (or an
+    # imported capability link set) naming a single product is an explicit statement that
+    # the supplier offers that product, however many suppliers make the same statement.
+    matching_template_min_products: int = Field(default=2, ge=2, le=10_000)
+    # Related supplier products that share at least this share of the line's product words
+    # (and at least two words, including the supplier product's own head noun) but do not
+    # establish product identity are reported as Potential Product Matches for review.
+    matching_potential_min_coverage: float = Field(default=0.5, ge=0.3, le=1.0)
+    # Word similarity threshold for the pg_trgm candidate prefilter (misspelt product words).
+    matching_trgm_word_threshold: float = Field(default=0.5, ge=0.3, le=1.0)
     gemini_api_key: SecretStr = SecretStr('')
     gemini_model: str = Field(default='gemini-2.5-flash',pattern=r'^[a-zA-Z0-9.-]+$')
     gemini_enabled: bool = Field(default=True, validation_alias=AliasChoices('gemini_enabled', 'GEMINI_ENABLED'))

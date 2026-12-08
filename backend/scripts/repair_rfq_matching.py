@@ -81,11 +81,17 @@ def main() -> int:
 
     report = preview_all(args.references, args.open)
     Path(args.report).write_text(json.dumps(report, indent=1, ensure_ascii=False, default=str), encoding='utf-8')
-    print(f'{"RFQ":20} {"prev matched":>12} {"prev cat.":>9} {"product":>8} {"potential":>9} {"removed":>8} {"new":>5}  lines by stage')
+    print(f'{"RFQ":20} {"prev matched":>12} {"prev cat.":>9} {"product":>8} {"potential":>9} {"removed":>8} {"new":>5} '
+          f'{"down":>5} {"up":>4} {"would invite":>12}  lines by stage')
     for ref, p in report.items():
         print(f'{ref:20} {p["previous"]["matched_suppliers"]:>12} {p["previous"]["category_fallback_matches"]:>9} '
               f'{p["proposed"]["product_match_suppliers"]:>8} {p["proposed"]["potential_suppliers"]:>9} '
-              f'{p["irrelevant_previous_matches"]:>8} {p["newly_identified_product_suppliers"]:>5}  {p["proposed"]["items_by_stage"]}')
+              f'{p["irrelevant_previous_matches"]:>8} {p["newly_identified_product_suppliers"]:>5} '
+              f'{len(p.get("downgraded", [])):>5} {len(p.get("upgraded", [])):>4} {p.get("invitations_that_would_be_created", 0):>12}  '
+              f'{p["proposed"]["items_by_stage"]}')
+        counts = p.get('match_type_counts', {})
+        if counts:
+            print(f'{"":20} line matches before {counts.get("previous", {})} -> after {counts.get("proposed", {})}')
     print(f'Report written to {args.report}. Nothing was changed.')
     return 0
 

@@ -10,7 +10,7 @@ from app.database import get_db
 from app.models import RFQ, Invitation, Member, Organization, Outbox, PriceBookItem, Quotation, RFQItem, RFQItemMatch, RFQMatch, Capability, Category, Material, User
 from app.modules.matching.service import INTERNAL_REASON_PREFIXES, MATCHED_STATUSES, match_and_invite, match_level
 from app.response_contracts import (FallbackInvitationOut, FallbackInvitationRequest, InvitationOut, InvitationSummary, MatchResults,
-    MatchingDiagnosticOut, MatchingRerunOut, RematchApplyRequest, RematchPreviewOut)
+    MatchingDiagnosticOut, MatchingEvaluationOut, MatchingRerunOut, RematchApplyRequest, RematchPreviewOut, SupplierTraceOut)
 from app.modules.matching import hierarchical
 from app.search import ListSearch
 from app.security import as_utc, audit, current_user, org_member
@@ -252,10 +252,12 @@ def match_level_totals(db,rfq_id):
     text_reasons=cast(RFQMatch.reasons,String)
     def has(*markers):return or_(*[text_reasons.like(f'%"{m}%') for m in markers])
     level=case((has('exact_material_item:'),'exact'),(has('alias_item:','family_item:','ai_semantic_item:'),'product'),
+               (has('potential_product_item:'),'potential'),
                (has('exact_subcategory_item:'),'subcategory'),(has('main_category_item:'),'main'),else_='other')
     rows=dict(db.execute(select(level,func.count()).where(RFQMatch.rfq_id==rfq_id,
         RFQMatch.status.in_((*MATCHED_STATUSES,hierarchical.POTENTIAL_STATUS))).group_by(level)).all())
     return {'exact_material_matches':rows.get('exact',0),'product_description_matches':rows.get('product',0),
+            'potential_product_matches':rows.get('potential',0),
             'subcategory_matches':rows.get('subcategory',0),'main_category_matches':rows.get('main',0)}
 
 
@@ -268,6 +270,7 @@ def _strength_sql():
     text_reasons=cast(RFQMatch.reasons,String)
     def has(*markers):return or_(*[text_reasons.like(f'%"{m}%') for m in markers])
     return case((has('exact_material_item:'),'exact'),(has('alias_item:','family_item:','ai_semantic_item:'),'product'),
+                (has('potential_product_item:'),'potential'),
                 (text_reasons.like('%"broad_only"%'),'broad'),(has('exact_subcategory_item:'),'capability'),
                 (has('main_category_item:'),'broad'),else_='capability')
 
@@ -341,7 +344,7 @@ def _filter_options(rfq_items,taxonomy_names)->dict:
 
 @router.get('/rfqs/{rfq_id}/results',response_model=MatchResults)
 def results(rfq_id:str,limit:int=Query(10,ge=1,le=100),offset:int=Query(0,ge=0),view:str=Query('product',pattern='^(filtered|product|potential|total)$'),
-            q:str|None=Query(None,max_length=120),match_type:str|None=Query(None,pattern='^(exact|product|capability|broad)$'),
+            q:str|None=Query(None,max_length=120),match_type:str|None=Query(None,pattern='^(exact|product|potential|capability|broad)$'),
             discipline:str|None=Query(None,max_length=120),main_category_id:str|None=Query(None,max_length=64),
             subcategory_id:str|None=Query(None,max_length=64),location:str|None=Query(None,max_length=100),
             brand:str|None=Query(None,max_length=100),quotation:str|None=Query(None,pattern='^(received|saved_price|manual)$'),
@@ -429,15 +432,21 @@ def results(rfq_id:str,limit:int=Query(10,ge=1,le=100),offset:int=Query(0,ge=0),
             item=items_by_id.get(row.rfq_item_id)
             if not item:continue
             signals=row.signals or {}
+            category_name=' '.join((taxonomy_names.get(row.category_id) or taxonomy_names.get(item.subcategory_id) or taxonomy_names.get(item.main_category_id) or '').split()) or None
             item_matches.setdefault(row.supplier_org_id,[]).append({'item_id':item.id,'line_number':item.line_number,
                 'rfq_description':item.description,'match_type':row.match_type,'match_label':hierarchical.MATCH_LABELS[row.match_type],
-                'supplier_product':row.evidence_text if row.match_type in hierarchical.PRODUCT_TYPES else '',
+                'supplier_product':row.evidence_text if row.match_type in (*hierarchical.PRODUCT_TYPES,hierarchical.POTENTIAL_PRODUCT) else '',
                 'evidence_source':hierarchical.SOURCE_LABELS.get(row.evidence_source,row.evidence_source),
-                'category':' '.join((taxonomy_names.get(row.category_id) or taxonomy_names.get(item.subcategory_id) or taxonomy_names.get(item.main_category_id) or '').split()) or None,
+                'category':category_name,
                 'coverage':row.coverage,'location':signals.get('location'),'brand':signals.get('brand'),
                 'brand_requested':signals.get('brand_requested'),'related_product':signals.get('related_product') or signals.get('category_list_mentions'),
                 'availability_confirmed':row.match_type in hierarchical.PRODUCT_TYPES,
-                'unconfirmed_terms':signals.get('unconfirmed_terms') or None})
+                'unconfirmed_terms':signals.get('unconfirmed_terms') or None,
+                'match_method':signals.get('match_method') or {hierarchical.SUB:'subcategory',hierarchical.MAIN:'main_category'}.get(row.match_type),
+                'matched_keywords':list(signals.get('matched_keywords') or []),'missing_keywords':list(signals.get('missing_keywords') or []),
+                'similarity':signals.get('similarity'),'evidence_shared_by':signals.get('evidence_shared_by'),
+                'category_compatibility':signals.get('category'),'classification_warning':signals.get('classification_warning'),
+                'why':hierarchical.why_matched(row.match_type,row.evidence_text,signals,row.coverage,category_name)})
             if row.evidence_source=='price_book':priced.add(row.supplier_org_id)  # matched on its own saved price list
     invitation_rows=db.execute(select(Invitation,Organization.name,Quotation.status).join(Organization,Organization.id==Invitation.supplier_org_id).outerjoin(Quotation,Quotation.invitation_id==Invitation.id).where(Invitation.rfq_id==rfq.id,Invitation.status!='cancelled').order_by(Invitation.created_at.desc(),Invitation.id).limit(inv_limit).offset(inv_offset)).all()
     channel_status=invitation_channel_status(db,rfq.id,set(supplier_ids)|{i.supplier_org_id for i,_,_ in invitation_rows})
@@ -453,6 +462,7 @@ def results(rfq_id:str,limit:int=Query(10,ge=1,le=100),offset:int=Query(0,ge=0),
         strength=None
         if levels:
             strength=('exact' if 'exact material' in levels else 'product' if {'product alias','product family'}&set(levels)
+                      else 'potential' if 'potential product' in levels
                       else 'broad' if broad or ('main category' in levels and 'subcategory' not in levels) else 'capability')
         matched_items=[]
         for item_id in covered:
@@ -495,7 +505,9 @@ def results(rfq_id:str,limit:int=Query(10,ge=1,le=100),offset:int=Query(0,ge=0),
             'logo_url':f'/api/v1/files/public/{org.logo_file_id}' if directory_visible and org.logo_file_id else None,
             'match_group':'product' if match.status in MATCHED_STATUSES else 'potential' if match.status==hierarchical.POTENTIAL_STATUS else None,
             'item_matches':item_matches.get(org.id,[]),
-            'availability_note':hierarchical.FALLBACK_NOTICE if match.status==hierarchical.POTENTIAL_STATUS else None})
+            'availability_note':(None if match.status!=hierarchical.POTENTIAL_STATUS else hierarchical.FALLBACK_NOTICE
+                if any(d['match_type'] in hierarchical.FALLBACK_TYPES for d in item_matches.get(org.id,[])) or not item_matches.get(org.id)
+                else hierarchical.POTENTIAL_PRODUCT_NOTICE)})
     latest_job=db.scalar(select(Outbox).where(Outbox.event=='rfq.published',Outbox.payload['rfq_id'].as_string()==rfq.id).order_by(Outbox.created_at.desc(),Outbox.id.desc()).limit(1))
     job_status=latest_job.status if latest_job else None
     status_counts={status:int(count) for status,count in db.execute(select(RFQMatch.status,func.count()).where(RFQMatch.rfq_id==rfq.id).group_by(RFQMatch.status)).all()}
@@ -632,19 +644,24 @@ def _item_summaries(db,rfq,rfq_items,taxonomy_names)->list[dict]:
         c=counts.get(item.id,Counter())
         exact,fuzzy=c[hierarchical.EXACT],c[hierarchical.FUZZY]
         sub,main=c[hierarchical.SUB],c[hierarchical.MAIN]
+        related=c[hierarchical.POTENTIAL_PRODUCT]
+        related_note=f' {related} supplier(s) list related products (Potential Product Match, review required).' if related else ''
         if exact or fuzzy:
-            stage,text_=('product',f'{exact+fuzzy} supplier(s) list this product ({exact} exact, {fuzzy} fuzzy). Category fallback not used.')
+            stage,text_=('product',f'{exact+fuzzy} supplier(s) list this product ({exact} exact, {fuzzy} fuzzy). Category fallback not used.'+related_note)
         elif sub:
             stage,text_=('subcategory',f'No supplier lists this product. {sub} supplier(s) hold the subcategory {name(item.subcategory_id) or ""}. {hierarchical.FALLBACK_NOTICE}')
         elif main:
             stage,text_=('main_category',f'No supplier lists this product or holds its subcategory. {main} supplier(s) hold the main category {name(item.main_category_id) or ""}. {hierarchical.FALLBACK_NOTICE}')
+        elif related:
+            stage,text_=('potential_product',f'No supplier lists this exact product. {related} supplier(s) list related products. {hierarchical.POTENTIAL_PRODUCT_NOTICE}')
         else:
             stage='no_match'
             text_=('No supplier lists this product in its own product data'
                    +(' and no eligible supplier holds its category.' if (item.subcategory_id or item.main_category_id)
                      else '; the line has no category, so no category fallback was possible.'))
         out.append({'item_id':item.id,'line_number':item.line_number,'description':item.description,'stage':stage,
-                    'exact_product_matches':exact,'fuzzy_product_matches':fuzzy,'fallback_suppliers':sub+main,'explanation':' '.join(text_.split())})
+                    'exact_product_matches':exact,'fuzzy_product_matches':fuzzy,'potential_product_matches':related,
+                    'fallback_suppliers':sub+main,'explanation':' '.join(text_.split())})
     return out
 
 
@@ -694,6 +711,46 @@ def admin_rematch_apply(rfq_id:str,payload:RematchApplyRequest,user:User=Depends
           new_invitations=summary.get('new_invitations',0))
     db.commit()
     return {**before,'applied':True,'invitations_sent':summary.get('new_invitations',0)}
+
+
+@router.get('/admin/rfqs/{rfq_id}/supplier-trace',response_model=SupplierTraceOut)
+def admin_supplier_trace(rfq_id:str,supplier_org_id:str=Query(...,min_length=1,max_length=64),
+                         user:User=Depends(current_user),db:Session=Depends(get_db)):
+    """Admin only: why one supplier was or was not matched to each RFQ line.
+
+    Re-evaluated live with the current rules and rolled back: nothing is persisted, no
+    invitation or notification is created, and buyers never see these records.
+    """
+    if not user.is_admin:raise HTTPException(403,'Admin required')
+    rfq=db.get(RFQ,rfq_id)
+    if not rfq:raise HTTPException(404,'RFQ not found')
+    org=db.get(Organization,supplier_org_id)
+    if not org:raise HTTPException(404,'Supplier not found')
+    saved=db.scalar(select(RFQMatch.status).where(RFQMatch.rfq_id==rfq.id,RFQMatch.supplier_org_id==org.id))
+    invitation=db.scalar(select(Invitation.status).where(Invitation.rfq_id==rfq.id,Invitation.supplier_org_id==org.id))
+    plan=hierarchical.evaluate(db,rfq,diagnostics=True,trace_org_ids={org.id})
+    records=hierarchical.supplier_trace_records(plan,{org.id}).get(org.id,[])
+    db.rollback()
+    return {'rfq_id':rfq.id,'rfq_reference':rfq.reference,'supplier_org_id':org.id,'supplier_name':org.name,
+            'saved_status':saved,'invitation_status':invitation,'records':records}
+
+
+@router.get('/admin/rfqs/{rfq_id}/evaluation',response_model=MatchingEvaluationOut)
+def admin_matching_evaluation(rfq_id:str,limit_per_line:int=Query(50,ge=1,le=500),
+                              user:User=Depends(current_user),db:Session=Depends(get_db)):
+    """Admin only: bounded structured evaluation records (strongest first) for every RFQ line.
+
+    Computed live and rolled back; records are not stored, so diagnostic retention is bounded
+    by the request itself and production logs are not used.
+    """
+    if not user.is_admin:raise HTTPException(403,'Admin required')
+    rfq=db.get(RFQ,rfq_id)
+    if not rfq:raise HTTPException(404,'RFQ not found')
+    plan=hierarchical.evaluate(db,rfq,diagnostics=True)
+    records=hierarchical.evaluation_records(plan,limit_per_line=limit_per_line)
+    db.rollback()
+    return {'rfq_id':rfq.id,'rfq_reference':rfq.reference,'limit_per_line':limit_per_line,
+            'items':hierarchical.item_report(plan),'records':records,'matching_ms':round(plan.duration_ms,1)}
 
 
 # Best outcome first: a delivered message outranks a failed duplicate for the same channel.

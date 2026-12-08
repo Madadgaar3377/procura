@@ -6,7 +6,7 @@ import {
 } from '@tabler/icons-react';
 import type { Schemas } from '@/lib/api/generated/schema';
 import {
-  activeFilterCount, ADVANCED_FILTER_KEYS, emptySupplierQuery, FALLBACK_NOTICE, FILTER_KEYS, INVITATION_FILTERS, invitationKey,
+  activeFilterCount, ADVANCED_FILTER_KEYS, emptySupplierQuery, FALLBACK_NOTICE, POTENTIAL_PRODUCT_NOTICE, FILTER_KEYS, INVITATION_FILTERS, invitationKey,
   isPotential, isProductMatch, locationCoverage, LOCATION_KIND_LABELS, MATCH_TYPE_FILTERS, QUOTATION_FILTERS, SORTS,
   type FilterKey, type Match, type SupplierAction, type SupplierQuery, type SupplierView,
 } from './matching-model';
@@ -134,7 +134,7 @@ function ScopeNote({ view, tr }: { view: SupplierView; tr: Translate }) {
   const text = view === 'product'
     ? tr('Confirmed product matches list a requested product in their own product data. Only these suppliers are invited automatically, under the existing eligibility rules.')
     : view === 'potential'
-      ? `${tr(FALLBACK_NOTICE)} ${tr('Potential suppliers hold a relevant category but do not list the requested product. They are never invited automatically.')}`
+      ? `${tr(FALLBACK_NOTICE)} ${tr('Potential suppliers list a related product or hold a relevant category, but do not confirm the requested product. They are never invited automatically.')}`
       : tr('Total results combine product matches and potential suppliers. Only product matches are invited automatically.');
   return <p className={styles.callout} data-tone={view === 'potential' ? 'warning' : 'info'}>
     {view === 'potential' ? <IconAlertCircle size={16}/> : <IconInfoCircle size={16}/>}<span>{text}</span></p>;
@@ -155,7 +155,7 @@ function ExpandedDetails({ match, city, onDetails, tr }: { match: Match; city?: 
           <small>{[tr(line.match_label), line.supplier_product ? `${tr('Supplier product')}: ${line.supplier_product}` : null,
             line.supplier_product && line.evidence_source ? tr(line.evidence_source) : null].filter(Boolean).join(' · ')}</small>
           {line.unconfirmed_terms && <small>{tr('Not found in any supplier product data; confirm in the quotation')}: {line.unconfirmed_terms}</small>}
-          {!line.availability_confirmed && <small>{tr(FALLBACK_NOTICE)}{line.related_product ? ` ${tr('Related listing')}: ${line.related_product}` : ''}</small>}
+          {!line.availability_confirmed && <small>{tr(line.match_type === 'potential_product' ? POTENTIAL_PRODUCT_NOTICE : FALLBACK_NOTICE)}{line.related_product ? ` ${tr('Related listing')}: ${line.related_product}` : ''}</small>}
         </li>)}
       </ul> : <p className={styles.muted}>{tr('No item-level matching detail was recorded for this supplier.')}</p>}
     </div>
