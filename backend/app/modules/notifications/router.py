@@ -1,7 +1,7 @@
 from app.search import ListSearch
 from app.response_contracts import NotificationOut, OutboxOut
 from datetime import datetime,timezone
-from fastapi import APIRouter,Depends,HTTPException
+from fastapi import APIRouter,Body,Depends,HTTPException
 from sqlalchemy.orm import Session
 from sqlalchemy import select
 from pydantic import BaseModel
@@ -59,6 +59,11 @@ def delivery_statuses(user:User=Depends(current_user),db:Session=Depends(get_db)
 
 class RetryDelivery(BaseModel):
     confirmed_not_accepted:bool=False
+
+
+class BulkRetryDelivery(BaseModel):
+    rfq_id:str|None=None
+    channel:str|None=None
 
 
 class DeliveryFeedback(BaseModel):
@@ -119,7 +124,7 @@ def restrict_destination(payload: DestinationRestriction, admin: User=Depends(ad
 
 
 @router.post('/admin/outbox/{event_id}/retry',response_model=OutboxOut)
-def retry_delivery(event_id:str,payload:RetryDelivery,admin:User=Depends(admin_user),db:Session=Depends(get_db)):
+def retry_delivery(event_id:str,payload:RetryDelivery=Body(default_factory=RetryDelivery),admin:User=Depends(admin_user),db:Session=Depends(get_db)):
     event=db.scalar(select(Outbox).where(Outbox.id==event_id).with_for_update())
     if not event or event.event!='notification.delivery':raise HTTPException(404,'Delivery job not found')
     if event.status not in {'failed','uncertain'}:raise HTTPException(409,'Only failed or uncertain jobs can be retried')
@@ -145,6 +150,53 @@ def retry_delivery(event_id:str,payload:RetryDelivery,admin:User=Depends(admin_u
     event.status='retry';event.attempts=0;event.next_attempt_at=datetime.now(timezone.utc);event.lock_until=None;event.last_error=None
     audit(db,admin,'notification.retry_requested',entity_id=event.id,confirmed_not_accepted=payload.confirmed_not_accepted)
     db.commit();result=record(event);result.pop('secret_ciphertext',None);return result
+
+
+@router.post('/admin/outbox/retry-failed')
+def retry_failed_deliveries(payload:BulkRetryDelivery=Body(default_factory=BulkRetryDelivery),admin:User=Depends(admin_user),db:Session=Depends(get_db)):
+    if payload.channel and payload.channel not in {'email','sms','whatsapp'}:
+        raise HTTPException(422,'channel must be email, sms or whatsapp')
+    from app.models import DeliveryRestriction, RFQ
+    from app.modules.notifications.procurement import rfq_solicitation_state
+    conditions=[Outbox.event=='notification.delivery',Outbox.status=='failed']
+    if payload.rfq_id:
+        conditions.append(Outbox.payload['context']['rfq_id'].as_string()==payload.rfq_id)
+    if payload.channel:
+        if payload.channel=='sms':
+            conditions.append(Outbox.payload['channel'].as_string().in_(('sms','whatsapp')))
+        else:
+            conditions.append(Outbox.payload['channel'].as_string()==payload.channel)
+    events=db.scalars(select(Outbox).where(*conditions).with_for_update()).all()
+    if not events:
+        return {'retried':0,'skipped':0}
+    rfq_ids={(e.payload or {}).get('context',{}).get('rfq_id') for e in events if (e.payload or {}).get('template') in {'rfq_invitation','deadline_reminder'}}-{None}
+    rfqs={r.id:r for r in db.scalars(select(RFQ).where(RFQ.id.in_(rfq_ids)))} if rfq_ids else {}
+    email_dests={(e.payload or {}).get('destination') for e in events if (e.payload or {}).get('channel')=='email' and (e.payload or {}).get('destination')}
+    restricted=set(db.scalars(select(DeliveryRestriction.destination).where(
+        DeliveryRestriction.channel=='email',DeliveryRestriction.cleared_at.is_(None),
+        DeliveryRestriction.destination.in_(email_dests))).all()) if email_dests else set()
+    now=datetime.now(timezone.utc)
+    retried=skipped=0
+    for event in events:
+        ep=event.payload or {}
+        if event.delivery_status in {'Failed','Cancelled'}:
+            skipped+=1;continue
+        if ep.get('channel')=='email' and ep.get('destination') in restricted:
+            skipped+=1;continue
+        rfq_id=(ep.get('context') or {}).get('rfq_id')
+        if ep.get('template') in {'rfq_invitation','deadline_reminder'} and rfq_id:
+            rfq=rfqs.get(rfq_id)
+            if not rfq or not rfq_solicitation_state(rfq)[0]:
+                skipped+=1;continue
+        event.payload={**ep,'manual_retries':int(ep.get('manual_retries') or 0)+1}
+        if ep.get('channel')=='email':
+            event.delivery_status=None
+        event.status='retry';event.attempts=0;event.next_attempt_at=now;event.lock_until=None;event.last_error=None
+        retried+=1
+    if retried:
+        audit(db,admin,'notification.bulk_retry_requested',entity_id=payload.rfq_id,channel=payload.channel,retried=retried,skipped=skipped)
+        db.commit()
+    return {'retried':retried,'skipped':skipped}
 
 @router.post('/{notification_id}/read',response_model=NotificationOut)
 def mark_read(notification_id:str,user:User=Depends(current_user),db:Session=Depends(get_db)):

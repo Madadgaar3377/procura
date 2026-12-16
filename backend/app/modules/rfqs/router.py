@@ -163,6 +163,8 @@ def create(payload:RFQIn,user:User=Depends(current_user),db:Session=Depends(get_
 
 @router.get('',response_model=list[RFQOut])
 def mine(status:str|None=None,search:ListSearch=Depends(),user:User=Depends(current_user),db:Session=Depends(get_db)):
+    from app.modules.procurement.sla import close_expired_rfqs
+    close_expired_rfqs(db)
     org_ids=select(Member.organization_id).join(Organization,Organization.id==Member.organization_id).where(Member.user_id==user.id,Organization.is_active.is_(True))
     q=select(RFQ)
     if not user.is_admin:q=q.where(RFQ.buyer_org_id.in_(org_ids))
@@ -185,6 +187,10 @@ def details(rfq_id:str,user:User=Depends(current_user),db:Session=Depends(get_db
         sub=select(Member.organization_id).join(Organization,Organization.id==Member.organization_id).where(Member.user_id==user.id,Organization.is_active.is_(True))
         allowed=db.scalar(select(Invitation.id).where(Invitation.rfq_id==rfq_id,Invitation.supplier_org_id.in_(sub)))
     if not allowed:raise HTTPException(404,'RFQ not found')
+    if rfq.status in {'published','collecting_quotes'} and as_utc(rfq.response_deadline)<=datetime.now(UTC):
+        from app.modules.procurement.sla import close_expired_rfqs
+        if close_expired_rfqs(db,rfq_ids=[rfq.id]):
+            db.refresh(rfq)
     return contents(db,rfq)
 
 @router.post('/{rfq_id}/publish')

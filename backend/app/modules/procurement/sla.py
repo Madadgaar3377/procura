@@ -74,11 +74,41 @@ def _queue(db, rule: str, entity_id: str, n: int, payload: dict) -> bool:
     return True
 
 
+def close_expired_rfqs(db, now: datetime | None = None, *, rfq_ids: list[str] | None = None, commit: bool = True) -> int:
+    """Automatically close published/collecting RFQs once their response deadline passes."""
+    now = as_utc(now or datetime.now(UTC))
+    conditions = [RFQ.status.in_({'published', 'collecting_quotes'}), RFQ.response_deadline <= now]
+    if rfq_ids is not None:
+        if not rfq_ids:
+            return 0
+        conditions.append(RFQ.id.in_(rfq_ids))
+    expired = db.scalars(
+        select(RFQ).where(*conditions).order_by(RFQ.response_deadline).limit(BATCH).with_for_update(skip_locked=True)
+    ).all()
+    if not expired:
+        return 0
+    from app.modules.notifications.procurement import cancel_unsent_rfq_jobs
+    closed = 0
+    for rfq in expired:
+        rfq.status = 'closed'
+        cancel_unsent_rfq_jobs(db, rfq, 'rfq_closed')
+        key = f'rfq-status:{rfq.id}:closed'
+        if not db.scalar(select(Outbox.id).where(Outbox.dedupe_key == key)):
+            db.add(Outbox(event='rfq.status_updated', payload={'rfq_id': rfq.id, 'status': 'closed'}, dedupe_key=key))
+        closed += 1
+    if commit:
+        db.commit()
+    return closed
+
+
 def sweep(db, now: datetime | None = None) -> int:
+    now = as_utc(now or datetime.now(UTC))
+    closed = close_expired_rfqs(db, now, commit=False)
     cfg = get_config(db)
     if not cfg['enabled']:
-        return 0
-    now = as_utc(now or datetime.now(UTC))
+        if closed:
+            db.commit()
+        return closed
     queued = 0
     open_rfq = and_(RFQ.status.in_({'published', 'collecting_quotes'}), RFQ.response_deadline > now)
     responded = exists().where(Quotation.invitation_id == Invitation.id, Quotation.status != 'draft')
@@ -138,9 +168,9 @@ def sweep(db, now: datetime | None = None) -> int:
         n = _number(note.dispatched_at, cfg['invoice_review_reminder_hours'], cfg, now)
         if n:
             queued += _queue(db, 'goods_receipt', note.id, n, {'org_id': note.buyer_org_id})
-    if queued:
+    if queued or closed:
         db.commit()
-    return queued
+    return queued + closed
 
 
 def still_outstanding(db, rule: str, entity_id: str, now: datetime | None = None) -> bool:

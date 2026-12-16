@@ -282,3 +282,21 @@ def test_arabic_headers_and_size_digits_find_real_catalog_candidate(env):
         db.add(Material(id='arabic-only',code='AR-33',name_en='أنبوب قطر ٣٣',name_ar='أنبوب قطر ٣٣',normalized_description='أنبوب قطر ٣٣',category_id='pipes',main_category_id='main',subcategory_id='pipes',unit='M',active=True));db.commit()
     key=upload(e,'الوصف,الوحدة,الكمية\nأنبوب قطر ٣٣,م,٢٫٥\n'.encode());row=work(e,key)['rows'][0]
     assert row['material_id']=='arabic-only' and row['status']=='high_confidence',row
+
+
+def test_bulk_accept_suggested_and_keep_custom(env):
+    e=env
+    content='Main Category,Description,Unit,Qty\nPlumbing,BCW cold water pipe diameter 100,m,5\nPlumbing,Unmatched custom valve xyz,m,3\n'
+    key=upload(e,content.encode());job=work(e,key)
+    suggested_id=job['rows'][0]['id']
+    custom_id=job['rows'][1]['id']
+    assert job['rows'][0]['status']=='needs_review' and job['rows'][0]['material_id']
+    res1=e.client.post(f'/api/v1/rfqs/imports/{key}/review',json={'action':'accept_suggested','row_ids':[suggested_id]})
+    assert res1.status_code==200,res1.text
+    assert res1.json()['rows'][0]['accepted'] is True and res1.json()['rows'][1]['accepted'] is False
+    res2=e.client.post(f'/api/v1/rfqs/imports/{key}/review',json={'action':'keep_custom','row_ids':[custom_id]})
+    assert res2.status_code==200,res2.text
+    assert res2.json()['rows'][1]['accepted'] is True and res2.json()['rows'][1]['material_id'] is None
+    confirm=e.client.post(f'/api/v1/rfqs/imports/{key}/confirm')
+    assert confirm.status_code==200,confirm.text
+    assert len(confirm.json()['lines'])==2

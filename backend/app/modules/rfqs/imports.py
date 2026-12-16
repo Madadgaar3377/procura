@@ -301,8 +301,15 @@ def review(batch_id:str,payload:RFQImportReview,request:Request,user:User=Depend
     if payload.action=='accept_high_confidence':
         chosen=[r for r in chosen if r.status=='high_confidence' and not r.raw.get('removed')]
         check_lines(db,[{**r.raw,'row_number':r.row_number} for r in chosen])
+    elif payload.action=='accept_suggested':
+        chosen=[r for r in chosen if r.raw.get('material_id') and not r.raw.get('removed')]
+        check_lines(db,[{**r.raw,'row_number':r.row_number} for r in chosen])
+    elif payload.action=='keep_custom':
+        chosen=[r for r in chosen if not r.raw.get('removed')]
+        check_lines(db,[{**r.raw,'material_id':None,'row_number':r.row_number} for r in chosen])
     for row in chosen:
-        row.raw={**row.raw,('removed' if payload.action=='remove' else 'accepted'):True,'version':row.raw.get('version',1)+1}
+        patch={'removed':True} if payload.action=='remove' else {'accepted':True,'material_id':None} if payload.action=='keep_custom' else {'accepted':True}
+        row.raw={**row.raw,**patch,'version':row.raw.get('version',1)+1}
     db.commit();return view(db,batch)
 
 

@@ -664,3 +664,59 @@ def test_buyer_sees_channel_status_separately_from_recorded_invitation(env):
     assert row['invitation_recorded'] is True and row['email_status'] == 'accepted'
     assert row['supplier_response'] == 'invited' and row['quotation_status'] is None
     assert results['matches'][0]['email_status'] == 'accepted'
+
+
+def test_admin_retry_without_body_and_bulk_retry_failed(env):
+    client, sessions, ids, _ = env
+    job_id, _ = accepted_job(client, sessions, ids)
+    with sessions() as db:
+        job = db.get(Outbox, job_id)
+        job.status = 'failed'
+        job.delivery_status = 'temporary_rejection'
+        job.attempts = 5
+        job.last_error = 'SMTP timeout'
+        db.commit()
+
+    as_admin(client, sessions, ids)
+    # Single retry works even if called without a JSON body.
+    single = client.post(f'/api/v1/notifications/admin/outbox/{job_id}/retry')
+    assert single.status_code == 200, single.text
+    assert single.json()['status'] == 'retry'
+
+    with sessions() as db:
+        job = db.get(Outbox, job_id)
+        job.status = 'failed'
+        job.delivery_status = 'temporary_rejection'
+        job.attempts = 5
+        db.commit()
+
+    bulk = client.post('/api/v1/notifications/admin/outbox/retry-failed', json={'rfq_id': ids['rfq']})
+    assert bulk.status_code == 200, bulk.text
+    assert bulk.json() == {'retried': 1, 'skipped': 0}
+    with sessions() as db:
+        reloaded = db.get(Outbox, job_id)
+        assert reloaded.status == 'retry' and reloaded.attempts == 0 and reloaded.delivery_status is None
+
+
+def test_expired_rfq_closes_automatically_on_read_and_sweep(env):
+    client, sessions, ids, _ = env
+    publish(client, sessions, ids)
+    with sessions() as db:
+        rfq = db.get(RFQ, ids['rfq'])
+        assert rfq.status in {'published', 'collecting_quotes'}
+        rfq.response_deadline = datetime.now(UTC) - timedelta(minutes=5)
+        db.commit()
+
+    # Viewing the RFQ on the website immediately closes it and returns status='closed'.
+    detail = client.get(f"/api/v1/rfqs/{ids['rfq']}")
+    assert detail.status_code == 200
+    assert detail.json()['rfq']['status'] == 'closed'
+
+    # The background SLA sweep also closes expired RFQs even if nobody views them.
+    with sessions() as db:
+        rfq = db.get(RFQ, ids['rfq'])
+        rfq.status = 'collecting_quotes'
+        db.commit()
+        from app.modules.procurement.sla import sweep
+        assert sweep(db) >= 1
+        assert db.get(RFQ, ids['rfq']).status == 'closed'

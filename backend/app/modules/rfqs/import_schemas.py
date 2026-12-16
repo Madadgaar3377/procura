@@ -103,7 +103,7 @@ class RFQImportRetry(Model):
 
 
 class RFQImportReview(Model):
-    action:Literal['accept_high_confidence','remove']
+    action:Literal['accept_high_confidence','accept_suggested','keep_custom','remove']
     row_ids:list[str]=Field(default_factory=list,max_length=300)
 
 

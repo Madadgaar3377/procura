@@ -9,7 +9,7 @@ import {chromeCopy as marketingCopy, type MarketingLocale} from './chrome-copy';
 import '../../app/marketing.css';
 import './navigation.css';
 
-const navigation=['/#buyers','/#suppliers','/#how-it-works','/industries','/suppliers','/pricing','/contact'];
+const navigation=['/#buyers','/#suppliers','/#how-it-works','/industries','/open-rfqs','/suppliers','/pricing','/contact'];
 
 export function MarketingCTA({role='buyer',children,className='',arrow=true}:{role?:'buyer'|'supplier'|'auto';children:React.ReactNode;className?:string;arrow?:boolean}){
   const [busy,setBusy]=useState(false);

@@ -1,7 +1,7 @@
 import {unstable_cache} from 'next/cache';
 import {CANONICAL_SITE_URL} from './seo';
 
-export const PUBLIC_SITEMAP_PATHS = ['/', '/how-it-works', '/suppliers', '/industries', '/pricing', '/about', '/contact', '/faq', '/privacy', '/terms'] as const;
+export const PUBLIC_SITEMAP_PATHS = ['/', '/how-it-works', '/suppliers', '/industries', '/open-rfqs', '/pricing', '/about', '/contact', '/faq', '/privacy', '/terms'] as const;
 const PAGE_SIZE = 100;
 const MAX_PROFILES_IN_ROOT = 24990;
 const XML_HEADER = '<?xml version="1.0" encoding="UTF-8"?>';

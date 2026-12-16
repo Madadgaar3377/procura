@@ -237,7 +237,12 @@ test('notifications tab separates delivery groups and never treats invitations a
  const resend=find(tree,'button','Resend');assert.ok(resend,'buyers resend through the reminder endpoint');
  await resend.props.onClick();assert.equal(v.writes[0].route,'rfqs/r1/reminders');assert.deepEqual(JSON.parse(v.writes[0].body),{invitation_ids:['i2']});
  const admin=view({id:'r1',admin:true});let atree=admin.render();tab(atree,'Notifications').props.onClick();atree=admin.render();
- await find(atree,'button','Retry').props.onClick();assert.equal(admin.writes[0].route,'notifications/admin/outbox/n2/retry');
+ await find(atree,'button','Retry').props.onClick();
+ assert.equal(admin.writes[0].route,'notifications/admin/outbox/n2/retry');
+ assert.deepEqual(JSON.parse(admin.writes[0].body),{confirmed_not_accepted:false});
+ await find(atree,'button','Retry all failed').props.onClick();
+ assert.equal(admin.writes[1].route,'notifications/admin/outbox/retry-failed');
+ assert.deepEqual(JSON.parse(admin.writes[1].body),{rfq_id:'r1',channel:null});
 });
 
 test('searchable RFQ selector: server search, selection resets every tab to its first page',()=>{

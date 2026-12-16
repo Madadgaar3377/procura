@@ -1,7 +1,7 @@
 export type MarketingLocale = 'en' | 'ar';
 
 const en = {
-  nav: ['For Buyers', 'For Suppliers', 'How It Works', 'Industries', 'Supplier Directory', 'Memberships', 'Contact Us'],
+  nav: ['For Buyers', 'For Suppliers', 'How It Works', 'Materials Showcase', 'Open RFQs', 'Supplier Directory', 'Memberships', 'Contact Us'],
   signIn: 'Sign In',
   getStarted: 'Get Started',
   openMenu: 'Open navigation menu',

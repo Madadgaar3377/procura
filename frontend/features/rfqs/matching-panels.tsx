@@ -231,10 +231,11 @@ export function QuotationsPanel({ data, loading, fetching, error, reload, page, 
 
 const TEMPLATE_LABELS: Record<string, string> = { rfq_invitation: 'Invitation', deadline_reminder: 'Reminder', rfq_revision: 'RFQ revision' };
 
-export function NotificationsPanel({ data, loading, fetching, error, reload, query, setQuery, retry, admin, remindersEnabled, tr, arabic }: {
+export function NotificationsPanel({ data, loading, fetching, error, reload, query, setQuery, retry, retryAll, admin, remindersEnabled, tr, arabic }: {
   data?: NotificationRecords; loading: boolean; fetching: boolean; error?: Error; reload: () => void;
   query: NotificationQuery; setQuery: (query: NotificationQuery) => void;
-  retry: (record: NotificationRecord) => Promise<void>; admin: boolean; remindersEnabled: boolean; tr: Translate; arabic: boolean;
+  retry: (record: NotificationRecord) => Promise<void>; retryAll?: () => Promise<void>;
+  admin: boolean; remindersEnabled: boolean; tr: Translate; arabic: boolean;
 }) {
   const [busy, setBusy] = useState('');
   const counts = data?.counts || {};
@@ -253,6 +254,9 @@ export function NotificationsPanel({ data, loading, fetching, error, reload, que
           <select value={query.channel} onChange={event => setQuery({ ...query, channel: event.target.value, offset: 0 })}>
             <option value="">{tr('All channels')}</option><option value="email">{tr('Email')}</option><option value="sms">{tr('SMS')}</option>
           </select></label>
+        {admin && retryAll && (counts.failed || 0) > 0 && <Button variant="outline" size="sm" disabled={fetching || !!busy}
+          onClick={async () => { setBusy('__all__'); try { await retryAll(); } finally { setBusy(''); } }}>
+          {busy === '__all__' ? tr('Sending…') : tr('Retry all failed')}</Button>}
         <Button variant="ghost" size="sm" onClick={reload} disabled={fetching}><IconRefresh size={14}/>{tr('Refresh')}</Button>
       </div>
     </div>

@@ -279,13 +279,33 @@ export function Matching({
   const retryNotification = async (record: NotificationRecord) => {
     try {
       if (user.is_admin) {
-        await api(`notifications/admin/outbox/${record.id}/retry`, { method: 'POST' });
+        if (record.status === 'uncertain' && !await adminConfirm(tr('Confirm you checked the provider/mailbox logs and this message was NOT accepted. Retrying an accepted message could send a duplicate.'))) return;
+        await api(`notifications/admin/outbox/${record.id}/retry`, {
+          method: 'POST',
+          body: json({ confirmed_not_accepted: record.status === 'uncertain' }),
+        });
         toast.success(tr('Delivery retry queued'));
       } else if (record.invitation_id) {
         const outcome = await api<{ queued: number; message: string }>(`rfqs/${currentId}/reminders`,
           { method: 'POST', body: json({ invitation_ids: [record.invitation_id] }) });
         if (outcome.queued) toast.success(tr('Reminders queued'), outcome.message);
         else toast.error(tr('No reminder was queued'), outcome.message);
+      }
+      notifications.reload();
+    } catch (error) { toast.error(t('Action failed'), error instanceof Error ? error.message : tr('Could not retry this notification.')); }
+  };
+  const retryAllFailed = async () => {
+    if (!user.is_admin || !currentId) return;
+    if (!await adminConfirm(tr('Retry all failed email and SMS notifications for this RFQ?'))) return;
+    try {
+      const outcome = await api<{ retried: number; skipped: number }>('notifications/admin/outbox/retry-failed', {
+        method: 'POST',
+        body: json({ rfq_id: currentId, channel: views.notifications.channel || null }),
+      });
+      if (outcome.retried) {
+        toast.success(tr('Delivery retry queued'), outcome.skipped ? `${outcome.retried} · ${outcome.skipped} ${tr('skipped')}` : String(outcome.retried));
+      } else {
+        toast.error(tr('No notification was queued'));
       }
       notifications.reload();
     } catch (error) { toast.error(t('Action failed'), error instanceof Error ? error.message : tr('Could not retry this notification.')); }
@@ -443,6 +463,7 @@ export function Matching({
         {tab === 'notifications' && <NotificationsPanel data={notifications.data} loading={notifications.loading} fetching={notifications.fetching}
           error={notifications.error} reload={notifications.reload} query={views.notifications}
           setQuery={query => updateViews(current => ({ ...current, notifications: query }))} retry={retryNotification}
+          retryAll={user.is_admin ? retryAllFailed : undefined}
           admin={!!user.is_admin} remindersEnabled={remindersEnabled} tr={tr} arabic={arabic}/>}
       </section>
       {user.is_admin && !embedded && <AdminMatchingDiagnostics rfqId={currentId} onRerunDone={results.reload} />}

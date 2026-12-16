@@ -644,7 +644,7 @@ class PublicSupplierProduct(ResponseModel):
     subcategory_id: str | None = None
     subcategory: str | None = None
     subcategory_ar: str = ''
-    source: Literal['material_master','supplier_description']
+    source: Literal['material_master','supplier_description','supplier_product']
 
 class PublicSupplierProductPage(ResponseModel):
     items: list[PublicSupplierProduct]

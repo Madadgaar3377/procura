@@ -5,43 +5,74 @@ from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import Session, aliased
 
 from app.database import get_db
-from app.models import Capability, Category, Material, Organization
+from app.models import Capability, Category, Material, Organization, SupplierProduct
 from app.modules.capabilities.public_details import published_details
 from app.response_contracts import PublicSupplier, PublicSupplierPage, PublicSupplierProductPage
 from app.response_cache import cached_get
 
 router=APIRouter(prefix='/directory',tags=['Verified Supplier Directory'])
 
+@router.get('/products')
+@cached_get('public-supplier-product-showcase', 120)
+def public_products(db:Annotated[Session,Depends(get_db)],q:str=Query('',max_length=100),
+        discipline:str|None=None,main_category_id:str|None=None,subcategory_id:str|None=None,
+        page:int=Query(1,ge=1,le=10000),limit:int=Query(20,ge=1,le=100)):
+    """Paginated public offers; only verified suppliers with active eligible product records."""
+    eligible=select(Capability.id).where(Capability.org_id==SupplierProduct.org_id,
+        Capability.category_id==SupplierProduct.category_id,Capability.confirmed.is_(True),
+        Capability.accepts_rfqs.is_(True),Capability.eligibility_status=='enabled')
+    query=select(SupplierProduct,Material,Category,Organization).join(Material,Material.id==SupplierProduct.material_id)
+    query=query.join(Category,Category.id==SupplierProduct.category_id).join(Organization,Organization.id==SupplierProduct.org_id)
+    query=query.where(SupplierProduct.status=='active',Material.active.is_(True),Category.active.is_(True),
+        Organization.is_supplier.is_(True),Organization.is_active.is_(True),Organization.verified_status=='verified',
+        func.length(func.trim(Material.name_en))>=3,eligible.exists())
+    if discipline: query=query.where(func.lower(Material.discipline)==discipline.lower())
+    if main_category_id: query=query.where(or_(Category.id==main_category_id,Category.parent_id==main_category_id))
+    if subcategory_id: query=query.where(Category.id==subcategory_id)
+    term=' '.join(q.split())
+    if term:
+        escaped=term.replace('\\','\\\\').replace('%','\\%').replace('_','\\_'); pattern=f'%{escaped}%'
+        query=query.where(or_(Material.name_en.ilike(pattern,escape='\\'),Material.name_ar.ilike(pattern,escape='\\'),
+            Material.description.ilike(pattern,escape='\\'),SupplierProduct.specification.ilike(pattern,escape='\\'),
+            SupplierProduct.keywords.ilike(pattern,escape='\\'),Category.name_en.ilike(pattern,escape='\\')))
+    total=db.scalar(select(func.count()).select_from(query.subquery())) or 0
+    rows=db.execute(query.order_by(Material.name_en,Organization.name,SupplierProduct.id).offset((page-1)*limit).limit(limit)).all()
+    return {'items':[{'id':p.id,'name':m.name_en,'name_ar':m.name_ar or '',
+        'description':p.specification or m.description or '', 'unit':p.unit or m.unit,
+        'category':c.name_en,'discipline':m.discipline,'supplier_id':o.id,
+        'supplier_name':o.name,'supplier_city':o.city,'verified':True,
+        'price_visibility':'on_request'} for p,m,c,o in rows], 'total':total,'page':page,'limit':limit}
+
 @router.get('/suppliers/{supplier_id}/products',response_model=PublicSupplierProductPage)
 @cached_get('public-supplier-products', 120)
 def supplier_products(supplier_id:str,db:Annotated[Session,Depends(get_db)],q:str=Query('',max_length=100),
         main_category_id:str|None=None,subcategory_id:str|None=None,page:int=Query(1,ge=1,le=10000),
         limit:int=Query(20,ge=1,le=100)):
-    """Paginated public product view built only from approved capabilities and linked Material Master rows."""
+    """Paginated public offerings built only from active supplier product records."""
     from fastapi import HTTPException
     org=db.scalar(select(Organization.id).where(Organization.id==supplier_id,Organization.is_supplier.is_(True),
         Organization.is_active.is_(True),Organization.verified_status=='verified'))
     if not org:raise HTTPException(404,'Supplier not found')
-    capabilities=db.execute(select(Capability,Category).join(Category,Category.id==Capability.category_id).where(
-        Capability.org_id==supplier_id,Capability.confirmed.is_(True),Capability.accepts_rfqs.is_(True),
-        Capability.eligibility_status=='enabled',Category.active.is_(True))).all()
-    sub_ids={category.id for _,category in capabilities if category.parent_id}
-    main_ids={category.parent_id or category.id for _,category in capabilities}
-    if main_category_id:main_ids &= {main_category_id}
-    if subcategory_id:sub_ids &= {subcategory_id}
-    caps=[(cap,cat) for cap,cat in capabilities if (cat.parent_id or cat.id) in main_ids and
-        (not subcategory_id or cat.id==subcategory_id) and (not main_category_id or cat.parent_id==main_category_id or cat.id==main_category_id)]
-    ids={material_id for cap,_ in caps for material_id in (cap.material_ids or [])}
-    materials=db.scalars(select(Material).where(Material.id.in_(ids),Material.active.is_(True))).all() if ids else []
-    taxonomy_ids=main_ids|sub_ids|{value for material in materials for value in (material.category_id,material.main_category_id,material.subcategory_id) if value}
+    eligible=select(Capability.id).where(Capability.org_id==SupplierProduct.org_id,Capability.confirmed.is_(True),
+        Capability.accepts_rfqs.is_(True),Capability.eligibility_status=='enabled',
+        Capability.category_id==SupplierProduct.category_id)
+    rows=db.execute(select(SupplierProduct,Material,Category).join(Material,Material.id==SupplierProduct.material_id)
+        .join(Category,Category.id==SupplierProduct.category_id).where(SupplierProduct.org_id==supplier_id,
+        SupplierProduct.status=='active',Material.active.is_(True),Category.active.is_(True),
+        func.length(func.trim(Material.name_en))>=3,eligible.exists())).all()
+    product_rows=[(product,material,category) for product,material,category in rows
+        if not main_category_id or (category.parent_id or category.id)==main_category_id]
+    product_rows=[row for row in product_rows if not subcategory_id or row[2].id==subcategory_id]
+    materials=list({material.id:material for _,material,_ in product_rows}.values())
+    taxonomy_ids={value for material in materials for value in (material.category_id,material.main_category_id,material.subcategory_id) if value}
     taxonomy={category.id:category for category in db.scalars(select(Category).where(Category.id.in_(taxonomy_ids))).all()}
-    rows=[];needle=' '.join(q.split()).casefold()
-    for material in materials:
+    rows_out=[];needle=' '.join(q.split()).casefold()
+    for product,material,category in product_rows:
         main_id=material.main_category_id or (taxonomy[material.category_id].parent_id if material.category_id in taxonomy else None) or material.category_id
         sub_id=material.subcategory_id or (material.category_id if material.category_id!=main_id else None)
         main=taxonomy.get(main_id);sub=taxonomy.get(sub_id) if sub_id else None
         if not main or (main_category_id and main.id!=main_category_id) or (subcategory_id and (not sub or sub.id!=subcategory_id)):continue
-        haystack=' '.join([material.name_en,material.name_ar,material.description,material.arabic_description,material.unit,
+        haystack=' '.join([material.name_en,material.name_ar,material.description,material.arabic_description,product.specification,product.keywords,material.unit,
             str(material.specs_template or {}),main.name_en,main.name_ar,sub.name_en if sub else '',sub.name_ar if sub else '']).casefold()
         if needle and needle not in haystack:continue
         structured=dict(material.specs_template or {})
@@ -50,28 +81,16 @@ def supplier_products(supplier_id:str,db:Annotated[Session,Depends(get_db)],q:st
                     if normalized_fields.get(key) not in (None,'')), '')
         model=next((str(normalized_fields[key]).strip() for key in ('model','model_number')
                     if normalized_fields.get(key) not in (None,'')), '')
-        rows.append({'id':material.id,'name':material.name_en,'name_ar':material.name_ar or material.arabic_description or '',
-            'description':material.description or '', 'description_ar':material.arabic_description or '',
-            'brand':brand,'model':model,
-            'unit':material.unit,'specifications':material.specs_template or {},'main_category_id':main.id,'main_category':main.name_en,
+        rows_out.append({'id':product.id,'name':material.name_en,'name_ar':material.name_ar or material.arabic_description or '',
+            'description':product.specification or material.description or '', 'description_ar':material.arabic_description or '',
+            'brand':brand,'model':product.model or model,
+            'unit':product.unit or material.unit,'specifications':material.specs_template or {},'main_category_id':main.id,'main_category':main.name_en,
             'main_category_ar':main.name_ar or main.name_en,'subcategory_id':sub.id if sub else None,
             'subcategory':sub.name_en if sub else None,'subcategory_ar':(sub.name_ar or sub.name_en) if sub else '',
-            'source':'material_master'})
-    seen_descriptions=set()
-    for cap,cat in caps:
-        main=taxonomy.get(cat.parent_id) if cat.parent_id else cat
-        for idx,description in enumerate(x.strip() for x in (cap.trade_keywords or '').split(' | ') if x.strip()):
-            identity=(cat.id,description.casefold())
-            if identity in seen_descriptions or (needle and needle not in f'{description} {cat.name_en} {main.name_en}'.casefold()):continue
-            seen_descriptions.add(identity)
-            rows.append({'id':f'{cap.id}:description:{idx}','name':description,'name_ar':'','description':'','description_ar':'','brand':'','model':'',
-                'unit':None,'specifications':{},'main_category_id':main.id,'main_category':main.name_en,
-                'main_category_ar':main.name_ar or main.name_en,'subcategory_id':cat.id if cat.parent_id else None,
-                'subcategory':cat.name_en if cat.parent_id else None,'subcategory_ar':(cat.name_ar or cat.name_en) if cat.parent_id else '',
-                'source':'supplier_description'})
-    rows.sort(key=lambda row:(row['main_category'].casefold(),(row['subcategory'] or '').casefold(),row['name'].casefold(),row['id']))
-    total=len(rows);start=(page-1)*limit
-    return {'items':rows[start:start+limit],'total':total,'page':page,'limit':limit}
+            'source':'supplier_product'})
+    rows_out.sort(key=lambda row:(row['main_category'].casefold(),(row['subcategory'] or '').casefold(),row['name'].casefold(),row['id']))
+    total=len(rows_out);start=(page-1)*limit
+    return {'items':rows_out[start:start+limit],'total':total,'page':page,'limit':limit}
 
 
 def public_profiles(db: Session, organizations, include_categories=False):

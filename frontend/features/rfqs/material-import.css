@@ -8,3 +8,20 @@
 .rfq-import-warning{display:block;margin-top:.35rem;color:var(--warning-foreground,#92400e)}
 .rfq-import-table td:first-child{text-align:center}.rfq-import-rownum{font-weight:600;color:#334155}
 .rfq-import-table td:nth-child(6) .field{margin-block-start:8px}
+.rfq-import-toolbar{align-items:center;gap:8px 10px;margin-block-end:12px}
+.rfq-import-select-all{display:inline-flex;align-items:center;gap:8px;font-size:14px;font-weight:500;cursor:pointer;margin-inline-end:4px}
+.rfq-import-table{min-inline-size:1320px;border-collapse:separate;border-spacing:0}
+.rfq-import-table th,.rfq-import-table td{padding:12px 10px;vertical-align:top}
+.rfq-import-table td:nth-child(2){min-inline-size:240px}
+.rfq-import-table td:nth-child(3){min-inline-size:220px}
+.rfq-import-table td:nth-child(4){min-inline-size:220px}
+.rfq-import-table td:nth-child(5){min-inline-size:220px}
+.rfq-import-table td:nth-child(6){min-inline-size:135px}
+.rfq-import-table td:nth-child(7){min-inline-size:115px}
+.rfq-import-table td:nth-child(8),.rfq-import-table th:nth-child(8){min-inline-size:195px}
+.rfq-import-table textarea,.rfq-import-table input,.rfq-import-table select{max-inline-size:none;inline-size:100%}
+.rfq-import-table input[type=checkbox]{inline-size:auto}
+.rfq-import-table label.field{display:flex;flex-direction:column;gap:4px;margin:0 0 8px;font-size:12px;color:#475569}
+.rfq-import-table label.field:last-child{margin-bottom:0}
+.rfq-import-table details{margin-top:6px;font-size:12px;color:#475569}
+.rfq-import-table details summary{cursor:pointer;font-weight:500}
