@@ -88,13 +88,16 @@ def close_expired_rfqs(db, now: datetime | None = None, *, rfq_ids: list[str] | 
     if not expired:
         return 0
     from app.modules.notifications.procurement import cancel_unsent_rfq_jobs
+    from app.security import audit
     closed = 0
     for rfq in expired:
         rfq.status = 'closed'
         cancel_unsent_rfq_jobs(db, rfq, 'rfq_closed')
-        key = f'rfq-status:{rfq.id}:closed'
+        reopen_count = int(getattr(rfq, 'reopen_count', 0) or 0)
+        key = f'rfq-status:{rfq.id}:closed:{reopen_count}'
         if not db.scalar(select(Outbox.id).where(Outbox.dedupe_key == key)):
-            db.add(Outbox(event='rfq.status_updated', payload={'rfq_id': rfq.id, 'status': 'closed'}, dedupe_key=key))
+            db.add(Outbox(event='rfq.status_updated', payload={'rfq_id': rfq.id, 'status': 'closed', 'reopen_count': reopen_count}, dedupe_key=key))
+        audit(db, None, 'rfq.closed', rfq.buyer_org_id, rfq.id, reason='deadline_expired')
         closed += 1
     if commit:
         db.commit()

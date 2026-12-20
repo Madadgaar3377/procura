@@ -451,6 +451,8 @@ def rfq_status_notice(db, event):
             Invitation.status != 'declined',
         )
     ).all()
+    reopen_count = event.payload.get('reopen_count')
+    source_suffix = f':{reopen_count}' if reopen_count is not None else ''
     for org_id in supplier_org_ids:
         queue_in_app(
             db, event, org_id, 'rfq_status_updated',
@@ -467,7 +469,7 @@ def rfq_status_notice(db, event):
                 'org_id': org_id,
                 'url': f'{base}/app/supplier/rfqs/{rfq.id}',
             },
-            source_key=f'rfq-status:{rfq.id}:{status}:{org_id}',
+            source_key=f'rfq-status:{rfq.id}:{status}{source_suffix}:{org_id}',
         )
 
 

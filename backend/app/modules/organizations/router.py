@@ -251,7 +251,7 @@ def admin_supplier_details(org_id:str, admin:User=Depends(admin_user), db:Sessio
             docs.append({'id':f.id,'name':f.safe_filename,'purpose':f.purpose,'status':f.status,'download_url':f'/files/{f.id}/download-url'})
     last_audit=db.scalar(select(func.max(AuditEvent.created_at)).where(AuditEvent.org_id==org_id))
     extensions=detail_extensions(db,org)
-    return {**extensions,'company':{key:getattr(org,key) for key in ('id','name','trading_name','company_type','country','region','city','address','cr_number','vat_number','website','description','source','created_at','contact_name','designation','business_email','business_phone')},
+    return {**extensions,'company':{**{key:getattr(org,key) for key in ('id','name','trading_name','company_type','country','region','city','address','cr_number','vat_number','website','description','source','created_at','contact_name','designation','business_email','business_phone','logo_file_id')},'logo_url':f'/api/v1/files/public/{org.logo_file_id}' if org.logo_file_id else None},
         'contacts':[{**_contact_data(c,db),'assigned_capabilities':contact_capabilities[c.id]} for c in contacts],
         'status':{'profile_status':org.profile_status,'verification_status':org.verified_status,'onboarding_status':'complete' if db.scalar(select(Member.id).where(Member.organization_id==org_id)) else 'pending_onboarding','source':org.source,'last_updated_at':last_audit or org.created_at,'verified_by':latest.reviewer_id if latest and latest.status=='approved' else None,'verified_at':latest.reviewed_at if latest and latest.status=='approved' else None,'rejected_by':latest.reviewer_id if latest and latest.status=='rejected' else None,'rejected_at':latest.reviewed_at if latest and latest.status=='rejected' else None,'rejection_reason':latest.reviewer_notes if latest and latest.status=='rejected' else None},
         'capabilities':cap_items,'capability_inspection':inspection,'pending_category_mappings':[{'id':x.id,'raw_trade':x.raw_trade,'raw_type':x.raw_type,'raw_location':x.raw_location,'mapping_status':x.mapping_status} for x in trades if x.mapping_status not in {'approved','mapped'}],
@@ -907,6 +907,9 @@ def upload_logo(org_id:str,request:Request,file:UploadFile=File(...),user:User=D
 
     if not user.is_admin:
         org_member(db,user,org_id,{'owner','manager'})
+    target_org=db.get(Organization,org_id)
+    if not target_org:
+        raise HTTPException(404,'Organization not found')
     enforce_rate_limit(request,scope='api-r2-upload',identity=user.id,limit=10,window_seconds=60)
     settings=get_settings()
     if settings.is_production and not settings.r2_enabled:
@@ -919,7 +922,9 @@ def upload_logo(org_id:str,request:Request,file:UploadFile=File(...),user:User=D
     except StorageValidationError as exc:
         raise HTTPException(exc.status_code,exc.message) from exc
 
-    key=build_object_key('public/logos',org_id,out_ext)
+    from uuid import uuid4
+    prefix=f'suppliers/{org_id}/branding/logo' if target_org.is_supplier else f'organizations/{org_id}/branding/logo'
+    key=f'{prefix}/{uuid4()}{out_ext}'
     safe_name=safe_filename(file.filename,out_ext)
     stored=StoredFile(
         bucket_type='public',object_key=key,original_filename=safe_name,safe_filename=safe_name,
@@ -961,7 +966,7 @@ def upload_logo(org_id:str,request:Request,file:UploadFile=File(...),user:User=D
         if local_target and local_target.exists():local_target.unlink(missing_ok=True)
         raise
 
-    if old_file:
+    if old_file and not db.scalar(select(Organization.id).where(Organization.logo_file_id==old_file.id,Organization.id!=org.id).limit(1)):
         if settings.r2_enabled:cleanup_object_best_effort('public',old_file.object_key)
         else:
             old_local=(Path(settings.upload_dir).resolve()/'public'/old_file.object_key).resolve()
@@ -976,6 +981,9 @@ def delete_logo(org_id:str,user:User=Depends(current_user),db:Session=Depends(ge
 
     if not user.is_admin:
         org_member(db,user,org_id,{'owner','manager'})
+    target_org=db.get(Organization,org_id)
+    if not target_org:
+        raise HTTPException(404,'Organization not found')
     org=db.scalar(select(Organization).where(Organization.id==org_id).with_for_update())
     if not org:raise HTTPException(404,'Organization not found')
     old_file=db.get(StoredFile,org.logo_file_id) if org.logo_file_id else None
@@ -984,7 +992,7 @@ def delete_logo(org_id:str,user:User=Depends(current_user),db:Session=Depends(ge
         old_file.status='deleted';old_file.deleted_at=datetime.now(UTC)
     audit(db,user,'organization.logo_removed',org_id,org_id)
     db.commit()
-    if old_file:
+    if old_file and not db.scalar(select(Organization.id).where(Organization.logo_file_id==old_file.id,Organization.id!=org.id).limit(1)):
         if get_settings().r2_enabled:cleanup_object_best_effort('public',old_file.object_key)
         else:
             old_local=(Path(get_settings().upload_dir).resolve()/'public'/old_file.object_key).resolve()
@@ -1066,6 +1074,9 @@ def upload_document(org_id:str,file:UploadFile=File(...),user:User=Depends(curre
 def list_documents(org_id:str,user:User=Depends(current_user),db:Session=Depends(get_db)):
     if not user.is_admin:
         org_member(db,user,org_id,{'owner','manager'})
+    target_org=db.get(Organization,org_id)
+    if not target_org:
+        raise HTTPException(404,'Organization not found')
     files=db.scalars(select(StoredFile).where(
         StoredFile.organization_id==org_id,
         StoredFile.purpose.in_(['verification_document','claim_document']),
@@ -1079,6 +1090,9 @@ def list_documents(org_id:str,user:User=Depends(current_user),db:Session=Depends
 def download_org_document(org_id:str,file_id:str,user:User=Depends(current_user),db:Session=Depends(get_db)):
     if not user.is_admin:
         org_member(db,user,org_id,{'owner','manager'})
+    target_org=db.get(Organization,org_id)
+    if not target_org:
+        raise HTTPException(404,'Organization not found')
     stored=db.scalar(select(StoredFile).where(
         StoredFile.id==file_id,
         StoredFile.organization_id==org_id,

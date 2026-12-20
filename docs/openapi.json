@@ -10595,13 +10595,128 @@
         }
       }
     },
+    "/api/v1/directory/products": {
+      "get": {
+        "tags": [
+          "Verified Supplier Directory"
+        ],
+        "summary": "Public Products",
+        "description": "Paginated public offers; only verified suppliers with active eligible product records.",
+        "operationId": "public_products_api_v1_directory_products_get",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100,
+              "default": "",
+              "title": "Q"
+            }
+          },
+          {
+            "name": "discipline",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Discipline"
+            }
+          },
+          {
+            "name": "main_category_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Main Category Id"
+            }
+          },
+          {
+            "name": "subcategory_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Subcategory Id"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 10000,
+              "minimum": 1,
+              "default": 1,
+              "title": "Page"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/directory/suppliers/{supplier_id}/products": {
       "get": {
         "tags": [
           "Verified Supplier Directory"
         ],
         "summary": "Supplier Products",
-        "description": "Paginated public product view built only from approved capabilities and linked Material Master rows.",
+        "description": "Paginated public offerings built only from active supplier product records.",
         "operationId": "supplier_products_api_v1_directory_suppliers__supplier_id__products_get",
         "parameters": [
           {
@@ -12555,6 +12670,413 @@
                 "schema": {
                   "$ref": "#/components/schemas/DiscardedRevisionOut"
                 }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/rfqs/{rfq_id}/reopen-preview": {
+      "get": {
+        "tags": [
+          "Buyer RFQs"
+        ],
+        "summary": "Reopen Preview",
+        "operationId": "reopen_preview_api_v1_rfqs__rfq_id__reopen_preview_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "rfq_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Rfq Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReopenPreviewOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/rfqs/{rfq_id}/reopen": {
+      "post": {
+        "tags": [
+          "Buyer RFQs"
+        ],
+        "summary": "Reopen Rfq",
+        "operationId": "reopen_rfq_api_v1_rfqs__rfq_id__reopen_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "rfq_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Rfq Id"
+            }
+          },
+          {
+            "name": "run_now",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Run matching immediately within publish time budget",
+              "default": true,
+              "title": "Run Now"
+            },
+            "description": "Run matching immediately within publish time budget"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RFQReopenIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RFQReopenOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/rfqs/{rfq_id}/admin-edit": {
+      "put": {
+        "tags": [
+          "Buyer RFQs"
+        ],
+        "summary": "Admin Edit Rfq",
+        "operationId": "admin_edit_rfq_api_v1_rfqs__rfq_id__admin_edit_put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "rfq_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Rfq Id"
+            }
+          },
+          {
+            "name": "run_now",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Run matching immediately if open RFQ matching fields changed",
+              "default": true,
+              "title": "Run Now"
+            },
+            "description": "Run matching immediately if open RFQ matching fields changed"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminRFQEditIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RFQDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/rfqs/{rfq_id}/history": {
+      "get": {
+        "tags": [
+          "Buyer RFQs"
+        ],
+        "summary": "Rfq Audit History",
+        "description": "Immutable lifecycle audit history for an RFQ.",
+        "operationId": "rfq_audit_history_api_v1_rfqs__rfq_id__history_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "rfq_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Rfq Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RFQHistoryEventOut"
+                  },
+                  "title": "Response Rfq Audit History Api V1 Rfqs  Rfq Id  History Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/public/rfqs/stats": {
+      "get": {
+        "tags": [
+          "Public RFQ Opportunities"
+        ],
+        "summary": "Stats",
+        "operationId": "stats_api_v1_public_rfqs_stats_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/public/rfqs/activity": {
+      "get": {
+        "tags": [
+          "Public RFQ Opportunities"
+        ],
+        "summary": "Activity",
+        "operationId": "activity_api_v1_public_rfqs_activity_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/public/rfqs": {
+      "get": {
+        "tags": [
+          "Public RFQ Opportunities"
+        ],
+        "summary": "Listing",
+        "operationId": "listing_api_v1_public_rfqs_get",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100,
+              "default": "",
+              "title": "Q"
+            }
+          },
+          {
+            "name": "discipline",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Discipline"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "title": "Page"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(newest|closing_soon)$",
+              "default": "newest",
+              "title": "Sort"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/public/rfqs/{reference}": {
+      "get": {
+        "tags": [
+          "Public RFQ Opportunities"
+        ],
+        "summary": "Detail",
+        "operationId": "detail_api_v1_public_rfqs__reference__get",
+        "parameters": [
+          {
+            "name": "reference",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Reference"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
               }
             }
           },
@@ -16124,7 +16646,6 @@
           }
         ],
         "requestBody": {
-          "required": true,
           "content": {
             "application/json": {
               "schema": {
@@ -16155,6 +16676,49 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/notifications/admin/outbox/retry-failed": {
+      "post": {
+        "tags": [
+          "Notifications & Outbox"
+        ],
+        "summary": "Retry Failed Deliveries",
+        "operationId": "retry_failed_deliveries_api_v1_notifications_admin_outbox_retry_failed_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkRetryDelivery"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/api/v1/notifications/{notification_id}/read": {
@@ -23625,6 +24189,52 @@
         ],
         "title": "AdminPlanOut"
       },
+      "AdminRFQEditIn": {
+        "properties": {
+          "expected_revision": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Expected Revision"
+          },
+          "rfq": {
+            "$ref": "#/components/schemas/RFQIn"
+          },
+          "public_display_authorized": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Display Authorized"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "notify_invited_suppliers": {
+            "type": "boolean",
+            "title": "Notify Invited Suppliers",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "expected_revision",
+          "rfq"
+        ],
+        "title": "AdminRFQEditIn"
+      },
       "AdminReviewFlagUpdate": {
         "properties": {
           "manual_review_required": {
@@ -25785,6 +26395,34 @@
           "ids"
         ],
         "title": "BulkProductUpdate"
+      },
+      "BulkRetryDelivery": {
+        "properties": {
+          "rfq_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rfq Id"
+          },
+          "channel": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Channel"
+          }
+        },
+        "type": "object",
+        "title": "BulkRetryDelivery"
       },
       "BuyerInvitation": {
         "properties": {
@@ -37625,7 +38263,8 @@
             "type": "string",
             "enum": [
               "material_master",
-              "supplier_description"
+              "supplier_description",
+              "supplier_product"
             ],
             "title": "Source"
           }
@@ -38000,6 +38639,17 @@
             "type": "string",
             "title": "Supplier Name"
           },
+          "supplier_logo_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supplier Logo Url"
+          },
           "rfq_reference": {
             "type": "string",
             "title": "Rfq Reference"
@@ -38286,6 +38936,17 @@
               }
             ],
             "title": "Supplier Name"
+          },
+          "supplier_logo_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supplier Logo Url"
           },
           "rfq_reference": {
             "anyOf": [
@@ -38708,6 +39369,78 @@
         ],
         "title": "RFQDetail"
       },
+      "RFQHistoryEventOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "action": {
+            "type": "string",
+            "title": "Action"
+          },
+          "action_label": {
+            "type": "string",
+            "title": "Action Label"
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Timestamp"
+          },
+          "actor_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor User Id"
+          },
+          "actor_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Name"
+          },
+          "actor_is_admin": {
+            "type": "boolean",
+            "title": "Actor Is Admin",
+            "default": false
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "metadata": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Metadata"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "action",
+          "action_label",
+          "timestamp"
+        ],
+        "title": "RFQHistoryEventOut"
+      },
       "RFQImportCandidate": {
         "properties": {
           "id": {
@@ -39097,6 +39830,8 @@
             "type": "string",
             "enum": [
               "accept_high_confidence",
+              "accept_suggested",
+              "keep_custom",
               "remove"
             ],
             "title": "Action"
@@ -39782,6 +40517,44 @@
             ],
             "title": "Updated By User Id"
           },
+          "reopened_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reopened At"
+          },
+          "reopened_by_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reopened By User Id"
+          },
+          "reopen_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reopen Reason"
+          },
+          "reopen_count": {
+            "type": "integer",
+            "title": "Reopen Count"
+          },
           "id": {
             "type": "string",
             "title": "Id"
@@ -39812,6 +40585,10 @@
           "revision",
           "updated_at",
           "updated_by_user_id",
+          "reopened_at",
+          "reopened_by_user_id",
+          "reopen_reason",
+          "reopen_count",
           "id",
           "created_at"
         ],
@@ -39854,6 +40631,113 @@
         },
         "type": "object",
         "title": "RFQReminderIn"
+      },
+      "RFQReopenIn": {
+        "properties": {
+          "expected_revision": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Expected Revision"
+          },
+          "new_deadline": {
+            "type": "string",
+            "format": "date-time",
+            "title": "New Deadline"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "rerun_matching": {
+            "type": "boolean",
+            "title": "Rerun Matching",
+            "default": true
+          },
+          "notify_invited_suppliers": {
+            "type": "boolean",
+            "title": "Notify Invited Suppliers",
+            "default": true
+          },
+          "public_display_authorized": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Display Authorized"
+          }
+        },
+        "type": "object",
+        "required": [
+          "expected_revision",
+          "new_deadline"
+        ],
+        "title": "RFQReopenIn"
+      },
+      "RFQReopenOut": {
+        "properties": {
+          "detail": {
+            "$ref": "#/components/schemas/RFQDetail"
+          },
+          "previous_status": {
+            "type": "string",
+            "title": "Previous Status"
+          },
+          "new_status": {
+            "type": "string",
+            "title": "New Status"
+          },
+          "quotations_preserved": {
+            "type": "integer",
+            "title": "Quotations Preserved"
+          },
+          "invitations_preserved": {
+            "type": "integer",
+            "title": "Invitations Preserved"
+          },
+          "matching_job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matching Job Id"
+          },
+          "matching_job_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matching Job Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "detail",
+          "previous_status",
+          "new_status",
+          "quotations_preserved",
+          "invitations_preserved"
+        ],
+        "title": "RFQReopenOut"
       },
       "RateHistory": {
         "properties": {
@@ -40580,6 +41464,106 @@
           "newly_identified_product_suppliers"
         ],
         "title": "RematchPreviewOut"
+      },
+      "ReopenPreviewOut": {
+        "properties": {
+          "rfq_id": {
+            "type": "string",
+            "title": "Rfq Id"
+          },
+          "reference": {
+            "type": "string",
+            "title": "Reference"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "response_deadline": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Response Deadline"
+          },
+          "revision": {
+            "type": "integer",
+            "title": "Revision"
+          },
+          "public_display_authorized": {
+            "type": "boolean",
+            "title": "Public Display Authorized"
+          },
+          "quotations_count": {
+            "type": "integer",
+            "title": "Quotations Count"
+          },
+          "quotations_submitted": {
+            "type": "integer",
+            "title": "Quotations Submitted"
+          },
+          "quotations_draft": {
+            "type": "integer",
+            "title": "Quotations Draft"
+          },
+          "invitations_count": {
+            "type": "integer",
+            "title": "Invitations Count"
+          },
+          "invitations_active": {
+            "type": "integer",
+            "title": "Invitations Active"
+          },
+          "invitations_cancelled": {
+            "type": "integer",
+            "title": "Invitations Cancelled"
+          },
+          "invitations_declined": {
+            "type": "integer",
+            "title": "Invitations Declined"
+          },
+          "can_reopen": {
+            "type": "boolean",
+            "title": "Can Reopen"
+          },
+          "reason_required": {
+            "type": "boolean",
+            "title": "Reason Required"
+          },
+          "block_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Block Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rfq_id",
+          "reference",
+          "title",
+          "status",
+          "response_deadline",
+          "revision",
+          "public_display_authorized",
+          "quotations_count",
+          "quotations_submitted",
+          "quotations_draft",
+          "invitations_count",
+          "invitations_active",
+          "invitations_cancelled",
+          "invitations_declined",
+          "can_reopen",
+          "reason_required"
+        ],
+        "title": "ReopenPreviewOut"
       },
       "Reorder": {
         "properties": {

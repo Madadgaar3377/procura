@@ -95,8 +95,8 @@ class _Ctx:
         return Paragraph(escape(text).replace('\n', '<br/>'), style or self.body)
 
 
-def _party(ctx: _Ctx, label: str, lines: list[str]):
-    content = [ctx.p(ctx.t(label), ctx.label)] + [ctx.p(line) for line in lines if line]
+def _party(ctx: _Ctx, label: str, lines: list[str], logo=None):
+    content = ([logo, Spacer(1, 1.5 * mm)] if logo is not None else []) + [ctx.p(ctx.t(label), ctx.label)] + [ctx.p(line) for line in lines if line]
     table = Table([[content]], colWidths=None)
     table.setStyle(TableStyle([('BOX', (0, 0), (-1, -1), 0.6, BORDER), ('ROUNDEDCORNERS', [4, 4, 4, 4]),
                                ('VALIGN', (0, 0), (-1, -1), 'TOP'), ('LEFTPADDING', (0, 0), (-1, -1), 7),
@@ -145,8 +145,10 @@ def render(spec: dict, *, lang: str = 'en', verification=None, draft: bool = Fal
         col = (width - gap * (len(parties) - 1)) / len(parties)
         cells, widths = [], []
         ordered = list(reversed(parties)) if ctx.arabic else parties
-        for index, (label, lines) in enumerate(ordered):
-            cells.append(_party(ctx, label, lines))
+        for index, party in enumerate(ordered):
+            label, lines = party[0], party[1]
+            party_logo = party[2] if len(party) > 2 else None
+            cells.append(_party(ctx, label, lines, logo=party_logo))
             widths.append(col)
             if index < len(ordered) - 1:
                 cells.append('')
@@ -273,7 +275,7 @@ def rfq_spec(db, rfq, supplier=None) -> dict:
     attachments.extend(entry.get('filename', '') for entry in (rfq.attachment_records or []) if entry.get('filename'))
     return {
         'title': 'REQUEST FOR QUOTATION', 'reference': rfq.reference, 'logo_text': buyer.name if buyer else '', 'logo': organization_logo(db, buyer, max_width=38*mm, max_height=12*mm),
-        'parties': [('FROM (BUYER)', _org_lines(buyer)), ('TO (SUPPLIER)', _org_lines(supplier, contact=False) if supplier else ['All invited suppliers'])],
+        'parties': [('FROM (BUYER)', _org_lines(buyer)), ('TO (SUPPLIER)', _org_lines(supplier, contact=False) if supplier else ['All invited suppliers'], organization_logo(db, supplier, max_width=24*mm, max_height=9*mm) if supplier else None)],
         'info': [('RFQ NO.', rfq.reference), ('RFQ DATE', _date(rfq.published_at or rfq.created_at)), ('RESPONSE DEADLINE', _date(rfq.response_deadline)),
                  ('PROJECT / REFERENCE', rfq.project_name or rfq.title), ('DELIVERY LOCATION', rfq.delivery_address or rfq.city),
                  ('REQUIRED DELIVERY DATE', _date(rfq.required_delivery_date) if rfq.required_delivery_date else '')],
@@ -314,7 +316,7 @@ def quotation_spec(db, quote) -> dict:
     vat_pct = sorted({str((d(line.vat_rate if line.vat_rate is not None else quote.vat_rate) * 100).normalize()) for line in lines})
     return {
         'title': 'QUOTATION', 'reference': terms.get('quotation_reference') or f'QT-{quote.id[:8].upper()}', 'logo_text': supplier.name if supplier else '', 'logo': organization_logo(db, supplier, max_width=38*mm, max_height=12*mm),
-        'parties': [('FROM (SUPPLIER)', _org_lines(supplier)), ('TO (CUSTOMER)', _org_lines(buyer, contact=False))],
+        'parties': [('FROM (SUPPLIER)', _org_lines(supplier)), ('TO (CUSTOMER)', _org_lines(buyer, contact=False), organization_logo(db, buyer, max_width=24*mm, max_height=9*mm))],
         'info': [('QUOTATION NO.', terms.get('quotation_reference') or f'QT-{quote.id[:8].upper()}'), ('QUOTATION DATE', _date(quote.submitted_at or quote.created_at)),
                  ('VALID UNTIL', str(terms.get('validity_until') or '')[:10]), ('RFQ REFERENCE', rfq.reference), ('PREPARED BY', supplier.contact_name if supplier else ''),
                  ('CURRENCY', quote.currency)],
@@ -340,7 +342,7 @@ def po_spec(db, po) -> dict:
     lines = db.scalars(select(PurchaseOrderLine).where(PurchaseOrderLine.purchase_order_id == po.id).order_by(PurchaseOrderLine.line_number)).all()
     return {
         'title': 'PURCHASE ORDER', 'reference': po.reference, 'logo_text': buyer.name if buyer else '', 'logo': organization_logo(db, buyer, max_width=38*mm, max_height=12*mm),
-        'parties': [('VENDOR', _org_lines(supplier)), ('BILL TO', _org_lines(buyer, contact=False)), ('SHIP TO', [po.delivery_address, po.site_contact])],
+        'parties': [('VENDOR', _org_lines(supplier), organization_logo(db, supplier, max_width=24*mm, max_height=9*mm)), ('BILL TO', _org_lines(buyer, contact=False)), ('SHIP TO', [po.delivery_address, po.site_contact])],
         'info': [('PO NO.', po.reference), ('PO DATE', _date(po.issued_at or po.created_at)), ('QUOTATION REFERENCE', po.quotation_reference),
                  ('PAYMENT TERMS', po.payment_terms), ('REQUIRED DELIVERY DATE', _date(po.required_delivery_date) if po.required_delivery_date else ''), ('CURRENCY', po.currency)],
         'columns': [('no', 'No', 5, 'left'), ('description', 'Description', 41, 'left'), ('qty', 'Qty', 9, 'right'), ('uom', 'UoM', 8, 'left'),
@@ -364,7 +366,7 @@ def invoice_spec(db, invoice) -> dict:
     lines = db.scalars(select(TaxInvoiceLine).where(TaxInvoiceLine.invoice_id == invoice.id).order_by(TaxInvoiceLine.created_at, TaxInvoiceLine.id)).all()
     return {
         'title': 'TAX INVOICE', 'reference': invoice.invoice_number, 'logo_text': supplier.name if supplier else '', 'logo': organization_logo(db, supplier, max_width=38*mm, max_height=12*mm),
-        'parties': [('SUPPLIER', _org_lines(supplier, contact=False, cr=True)), ('CUSTOMER', _org_lines(buyer, contact=False))],
+        'parties': [('SUPPLIER', _org_lines(supplier, contact=False, cr=True)), ('CUSTOMER', _org_lines(buyer, contact=False), organization_logo(db, buyer, max_width=24*mm, max_height=9*mm))],
         'info': [('INVOICE NO.', invoice.invoice_number), ('INVOICE DATE', _date(invoice.invoice_date)), ('DUE DATE', _date(invoice.due_date) if invoice.due_date else ''),
                  ('PO NO.', po.reference if po else ''), ('DELIVERY NOTE NO.', note.reference if note else ''), ('CURRENCY', invoice.currency)],
         'columns': [('no', 'No', 5, 'left'), ('description', 'Description', 41, 'left'), ('qty', 'Qty', 9, 'right'), ('uom', 'UoM', 8, 'left'),
@@ -391,7 +393,7 @@ def delivery_spec(db, note) -> dict:
               for line, po_line in rows if line.received_quantity is not None and (line.received_quantity < line.delivered_quantity or line.damaged_quantity)]
     return {
         'title': 'DELIVERY NOTE', 'reference': note.reference, 'logo_text': supplier.name if supplier else '', 'logo': organization_logo(db, supplier, max_width=38*mm, max_height=12*mm),
-        'parties': [('FROM (SUPPLIER)', _org_lines(supplier)), ('DELIVER TO', [buyer.name if buyer else '', note.delivery_address, po.site_contact if po else ''])],
+        'parties': [('FROM (SUPPLIER)', _org_lines(supplier)), ('DELIVER TO', [buyer.name if buyer else '', note.delivery_address, po.site_contact if po else ''], organization_logo(db, buyer, max_width=24*mm, max_height=9*mm))],
         'info': [('DELIVERY NOTE NO.', note.reference), ('DELIVERY DATE', _date(note.delivery_date) if note.delivery_date else ''), ('PO NO.', po.reference if po else ''),
                  ('VEHICLE NO.', note.vehicle_no), ('DRIVER NAME', note.driver_name), ('CARRIER', note.carrier)],
         'columns': [('no', 'No', 5, 'left'), ('description', 'Description', 39, 'left'), ('ordered', 'Ordered qty', 13, 'right'), ('delivered', 'Delivered qty', 13, 'right'),

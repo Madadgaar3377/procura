@@ -542,6 +542,9 @@
   "capabilities/{capability_id}/eligibility": [
     "PATCH"
   ],
+  "directory/products": [
+    "GET"
+  ],
   "directory/suppliers/{supplier_id}/products": [
     "GET"
   ],
@@ -626,6 +629,30 @@
   ],
   "rfqs/{rfq_id}/revisions/{revision_id}": [
     "DELETE"
+  ],
+  "rfqs/{rfq_id}/reopen-preview": [
+    "GET"
+  ],
+  "rfqs/{rfq_id}/reopen": [
+    "POST"
+  ],
+  "rfqs/{rfq_id}/admin-edit": [
+    "PUT"
+  ],
+  "rfqs/{rfq_id}/history": [
+    "GET"
+  ],
+  "public/rfqs/stats": [
+    "GET"
+  ],
+  "public/rfqs/activity": [
+    "GET"
+  ],
+  "public/rfqs": [
+    "GET"
+  ],
+  "public/rfqs/{reference}": [
+    "GET"
   ],
   "matching/guest-invitations/open": [
     "POST"
@@ -784,6 +811,9 @@
     "GET"
   ],
   "notifications/admin/outbox/{event_id}/retry": [
+    "POST"
+  ],
+  "notifications/admin/outbox/retry-failed": [
     "POST"
   ],
   "notifications/{notification_id}/read": [

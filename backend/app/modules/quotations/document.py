@@ -168,7 +168,7 @@ def quotation_document(db, quote, lines):
     }
 
 
-def build_quotation_pdf(doc: dict, *, lang: str = 'en', template_key: str | None = None, logo=None,
+def build_quotation_pdf(doc: dict, *, lang: str = 'en', template_key: str | None = None, logo=None, buyer_logo=None,
                         verification=None, draft: bool = False) -> bytes:
     """Render a professional bilingual (EN/AR + RTL) quotation PDF."""
     arabic = (lang or 'en').lower() == 'ar'
@@ -314,7 +314,8 @@ def build_quotation_pdf(doc: dict, *, lang: str = 'en', template_key: str | None
 
     supplier_text = '\n'.join(party_block(labels['supplier'], supplier))
     buyer_text = '\n'.join(party_block(labels['buyer'], buyer))
-    party_row = [P(buyer_text), P(supplier_text)] if arabic else [P(supplier_text), P(buyer_text)]
+    buyer_cell = [buyer_logo, Spacer(1, 2), P(buyer_text)] if buyer_logo is not None else P(buyer_text)
+    party_row = [buyer_cell, P(supplier_text)] if arabic else [P(supplier_text), buyer_cell]
     party_tbl = Table([party_row], colWidths=[91 * mm, 91 * mm])
     party_tbl.setStyle(TableStyle([
         ('BACKGROUND', (0, 0), (-1, -1), tint),

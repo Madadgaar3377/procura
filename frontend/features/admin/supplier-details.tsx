@@ -7,7 +7,9 @@ import {adminConfirm, adminPrompt} from '@/features/shared/admin-confirm';
 import {useToast} from '@/features/shared/toast';
 import {State} from '@/features/shared/ui';
 import {Button} from '@/components/ui/button';
-import {api, json} from '@/lib/api/client';
+import {api, assetUrl, json, upload} from '@/lib/api/client';
+import {FileUpload} from '@/components/ui/file-upload';
+import {CompanyMark} from '@/features/rfqs/matching-ui';
 import {useApi} from '@/lib/api/use-api';
 import {useLocale} from '@/lib/locale';
 import {CategoryPicker} from './supplier-catalog/category-picker';
@@ -229,13 +231,16 @@ export function SupplierDetailsModal({supplierId, onClose, onChanged, onInspect,
   return <AdminModal open normalize={false} size="xl" busy={busy} preventDismiss={editing && dirty}
     className="live-dialog supplier-detail-dialog supplier-details-v2" aria-labelledby="supplier-details-title" onRequestClose={() => void requestClose()}>
     <header className="sd-header">
-      <div className="sd-title">
-        <h2 id="supplier-details-title">{String(company.name || t('Supplier details'))}</h2>
-        <div className="sd-title-meta">
-          <Badge tone={statusTone(verification)}>{t(humanize(verification))}</Badge>
-          {data && <Badge tone={data.status.profile_status === 'complete' ? 'success' : 'warning'}>{t(data.status.profile_status === 'complete' ? 'Profile complete' : 'Profile incomplete')}</Badge>}
-          {data?.status.source === 'imported' && <Badge tone="info">{t('Imported')}</Badge>}
-          {data?.status.profile_status === 'draft' && <Badge tone="warning">{t('Draft')}</Badge>}
+      <div className="sd-title" style={{display:'flex',alignItems:'center',gap:'12px'}}>
+        <CompanyMark name={String(company.name || '')} logo={company.logo_url ? String(company.logo_url) : null} size="lg"/>
+        <div>
+          <h2 id="supplier-details-title">{String(company.name || t('Supplier details'))}</h2>
+          <div className="sd-title-meta">
+            <Badge tone={statusTone(verification)}>{t(humanize(verification))}</Badge>
+            {data && <Badge tone={data.status.profile_status === 'complete' ? 'success' : 'warning'}>{t(data.status.profile_status === 'complete' ? 'Profile complete' : 'Profile incomplete')}</Badge>}
+            {data?.status.source === 'imported' && <Badge tone="info">{t('Imported')}</Badge>}
+            {data?.status.profile_status === 'draft' && <Badge tone="warning">{t('Draft')}</Badge>}
+          </div>
         </div>
       </div>
       <div className="sd-header-actions">
@@ -262,7 +267,7 @@ export function SupplierDetailsModal({supplierId, onClose, onChanged, onInspect,
       {editing && tab !== 'products' && tab !== 'capabilities' && data?.profile && !data.profile.extension_ready && (tab === 'locations' || tab === 'overview') &&
         <p className="notice warn">{t('Business type, services and company locations need database migration zm56c3d4e5f6 before they can be saved.')}</p>}
       <State loading={detail.loading && !data} error={detail.error} retry={detail.reload}/>
-      {data && tab === 'overview' && <><OverviewTab data={data} editing={editing} drafts={drafts} setDrafts={setDrafts} missing={missing}/><PublicContactVisibility supplierId={supplierId}/></>}
+      {data && tab === 'overview' && <><OverviewTab supplierId={supplierId} data={data} editing={editing} drafts={drafts} setDrafts={setDrafts} missing={missing} onReload={reloadAll}/><PublicContactVisibility supplierId={supplierId}/></>}
       {data && tab === 'capabilities' && <CapabilitiesTab supplierId={supplierId} base={base} tree={tree} editing={editing} drafts={drafts} setDrafts={setDrafts} categories={categories.data || []} busy={busy} immediate={immediate} onInspect={onInspect}/>}
       {data && tab === 'products' && <ProductsTab supplierId={supplierId} data={data} editing={editing} drafts={drafts} setDrafts={setDrafts} onChanged={reloadAll}/>}
       {data && tab === 'contacts' && <ContactsTab base={base} data={data} tree={tree.data} editing={editing} drafts={drafts} setDrafts={setDrafts} busy={busy} immediate={immediate} missing={missing}/>}
@@ -275,8 +280,12 @@ type TabProps = {editing: boolean; drafts: Drafts; setDrafts: React.Dispatch<Rea
 
 /* ------------------------------------------------------------------ Overview */
 
-function OverviewTab({data, editing, drafts, setDrafts, missing}: TabProps & {data: SupplierDetail; missing: string}) {
-  const {t} = useLocale();
+function OverviewTab({supplierId, data, editing, drafts, setDrafts, missing, onReload}: TabProps & {supplierId: string; data: SupplierDetail; missing: string; onReload: () => void}) {
+  const {t, arabic} = useLocale();
+  const toast = useToast();
+  const [logoBusy, setLogoBusy] = useState(false);
+  const [logoProgress, setLogoProgress] = useState<number | null>(null);
+  const [logoError, setLogoError] = useState('');
   const company = data.company, profile = data.profile, summary = data.summary;
   const value = (key: string) => drafts.company[key] ?? String(company[key] ?? '');
   const types = drafts.businessTypes ?? profile?.business_types ?? [];
@@ -285,11 +294,71 @@ function OverviewTab({data, editing, drafts, setDrafts, missing}: TabProps & {da
   const description = drafts.company.description ?? (review?.flagged ? (profile?.description || '') : String(company.description || ''));
   const set = (key: string, next: string) => setDrafts(d => ({...d, company: {...d.company, [key]: next}}));
   const shownTypes = (types.length ? types : suggested).map(type => t(humanize(type)));
+  const logoPreviewUrl = company.logo_url ? assetUrl(String(company.logo_url)) : null;
+
+  async function handleLogoSelect(files: File[]) {
+    const file = files[0];
+    if (!file || logoBusy) return;
+    setLogoError('');
+    setLogoBusy(true);
+    try {
+      const body = new FormData();
+      body.set('file', file);
+      await upload(`organizations/${supplierId}/logo`, body, setLogoProgress);
+      toast.success(t('Company logo updated'));
+      onReload();
+    } catch (cause) {
+      const msg = errorText(cause, t('Could not upload company logo'));
+      setLogoError(msg);
+      toast.error(t('Logo upload failed'), msg);
+    } finally {
+      setLogoBusy(false);
+      setLogoProgress(null);
+    }
+  }
+
+  async function handleLogoRemove() {
+    if (logoBusy) return;
+    if (!(await adminConfirm(t('Remove this supplier company logo?')))) return;
+    setLogoError('');
+    setLogoBusy(true);
+    try {
+      await api(`organizations/${supplierId}/logo`, {method: 'DELETE'});
+      toast.success(t('Company logo removed'));
+      onReload();
+    } catch (cause) {
+      const msg = errorText(cause, t('Could not remove company logo'));
+      setLogoError(msg);
+      toast.error(t('Could not remove logo'), msg);
+    } finally {
+      setLogoBusy(false);
+    }
+  }
+
   return <>
     {summary && <div className="sd-stats" aria-label={t('Capability summary')}>
       {([['Disciplines', summary.disciplines], ['Main categories', summary.main_categories], ['Subcategories', summary.subcategories], ['Products', summary.products], ['Brands', summary.brands], ['Contacts', data.contacts.length]] as [string, number][]).map(([label, count]) =>
         <div key={label}><strong>{count}</strong><span>{t(label)}</span></div>)}
     </div>}
+    <Section title={t('Company logo')}>
+      <FileUpload
+        variant="logo"
+        accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+        allowedTypes={['image/jpeg', 'image/png', 'image/webp']}
+        maxBytes={5_000_000}
+        previewUrl={logoPreviewUrl}
+        title={logoPreviewUrl ? t('Company logo') : t('Upload Company Logo')}
+        hint={arabic ? 'حمّل الشعار الرسمي للشركة بصيغة PNG أو JPG أو WEBP (الحد الأقصى 5 ميجابايت).' : "Upload your company's official logo. PNG, JPG, or WEBP up to 5 MB."}
+        busy={logoBusy}
+        progress={logoProgress}
+        chooseLabel={t('Upload Logo')}
+        replaceLabel={t('Replace Logo')}
+        removeLabel={t('Remove Logo')}
+        onSelect={handleLogoSelect}
+        onRemove={logoPreviewUrl ? handleLogoRemove : undefined}
+      />
+      {logoError && <p role="alert" className="notice warn" style={{marginTop: 8}}>{logoError}</p>}
+    </Section>
     <Section title={t('Company information')}>
       {editing ? <div className="sd-form-grid">
         {COMPANY_FIELDS.map(([key, label, type]) => <label className="field" key={key}>{t(label)}{key === 'name' && <span aria-hidden> *</span>}

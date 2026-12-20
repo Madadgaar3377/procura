@@ -640,6 +640,10 @@ class RFQ(TimeID, Base):
     revision: Mapped[int] = mapped_column(Integer, default=0, server_default='0')
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, server_default=text('CURRENT_TIMESTAMP'))
     updated_by_user_id: Mapped[str | None] = mapped_column(ForeignKey('users.id'), nullable=True)
+    reopened_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reopened_by_user_id: Mapped[str | None] = mapped_column(ForeignKey('users.id'), nullable=True)
+    reopen_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reopen_count: Mapped[int] = mapped_column(Integer, default=0, server_default='0')
 
 class RFQItem(TimeID, Base):
     __tablename__='rfq_items'

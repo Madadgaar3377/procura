@@ -27,6 +27,36 @@ def business_datetime(value: datetime | None) -> str:
     return aware.astimezone(ZoneInfo('Asia/Riyadh')).strftime('%d %b %Y, %H:%M (UTC+03:00)')
 
 
+_LOGO_CACHE: dict[tuple[str, str | None], tuple[float, bytes, int, int]] = {}
+_LOGO_CACHE_TTL = 300.0
+_LOGO_CACHE_MAX = 128
+
+
+def _fetch_logo_bytes(stored: StoredFile) -> bytes | None:
+    settings = get_settings()
+    if settings.r2_enabled:
+        try:
+            from app.storage import bucket_for, get_storage_client
+            response = get_storage_client().get_object(Bucket=bucket_for(stored.bucket_type), Key=stored.object_key)
+            return response['Body'].read(5_000_001)
+        except Exception:
+            if stored.bucket_type == 'public' and settings.r2_public_base_url.strip():
+                try:
+                    import urllib.request
+                    from app.storage import public_object_url
+                    url = public_object_url(stored.object_key)
+                    with urllib.request.urlopen(url, timeout=5) as resp:
+                        return resp.read(5_000_001)
+                except Exception:
+                    return None
+            return None
+    root = (Path(settings.upload_dir).resolve() / stored.bucket_type).resolve()
+    target = (root / stored.object_key).resolve()
+    if not target.is_relative_to(root) or not target.is_file():
+        return None
+    return target.read_bytes()
+
+
 def organization_logo(db, org, *, max_width: float, max_height: float):
     """Read only the logo attached to this organization; failure leaves a name fallback."""
     if not org or not org.logo_file_id:
@@ -37,25 +67,34 @@ def organization_logo(db, org, *, max_width: float, max_height: float):
     if stored.content_type not in {'image/png', 'image/jpeg', 'image/webp'} or stored.size_bytes > 5_000_000:
         return None
     try:
-        if get_settings().r2_enabled:
-            from app.storage import bucket_for, get_storage_client
-            response = get_storage_client().get_object(Bucket=bucket_for(stored.bucket_type), Key=stored.object_key)
-            raw = response['Body'].read(5_000_001)
+        import time
+        cache_key = (getattr(stored, 'id', None) or org.logo_file_id, getattr(stored, 'checksum_sha256', None))
+        now_mono = time.monotonic()
+        cached = _LOGO_CACHE.get(cache_key)
+        if cached and now_mono - cached[0] < _LOGO_CACHE_TTL:
+            _, png_bytes, width, height = cached
         else:
-            root = (Path(get_settings().upload_dir).resolve() / stored.bucket_type).resolve()
-            target = (root / stored.object_key).resolve()
-            if not target.is_relative_to(root):
+            raw = _fetch_logo_bytes(stored)
+            if not raw or len(raw) > 5_000_000:
                 return None
-            raw = target.read_bytes()
-        if len(raw) > 5_000_000:
+            from PIL import Image as PILImage, ImageOps
+            with PILImage.open(BytesIO(raw)) as img:
+                img.verify()
+            with PILImage.open(BytesIO(raw)) as img:
+                oriented = ImageOps.exif_transpose(img)
+                if oriented.mode not in ('RGB', 'RGBA'):
+                    oriented = oriented.convert('RGBA' if 'A' in oriented.getbands() else 'RGB')
+                png_buf = BytesIO()
+                oriented.save(png_buf, format='PNG')
+                png_bytes = png_buf.getvalue()
+                width, height = oriented.size
+            if len(_LOGO_CACHE) >= _LOGO_CACHE_MAX:
+                _LOGO_CACHE.clear()
+            _LOGO_CACHE[cache_key] = (now_mono, png_bytes, width, height)
+        if width <= 0 or height <= 0:
             return None
-        from PIL import Image as PILImage
-        picture = PILImage.open(BytesIO(raw))
-        picture.verify()
-        reader = ImageReader(BytesIO(raw))
-        width, height = reader.getSize()
         scale = min(max_width / width, max_height / height)
-        return Image(BytesIO(raw), width=width * scale, height=height * scale)
+        return Image(BytesIO(png_bytes), width=width * scale, height=height * scale)
     except Exception:
         return None
 

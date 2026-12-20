@@ -28,7 +28,10 @@ def snapshot(db,quote,lines=None):
         for f in db.scalars(select(StoredFile).where(StoredFile.entity_type=='quotation',StoredFile.entity_id==quote.id,
             StoredFile.purpose=='quotation_attachment',StoredFile.status=='available',StoredFile.deleted_at.is_(None)).order_by(StoredFile.created_at)).all()]
     from app.modules.quotations.document import quotation_document
+    supplier = db.get(Organization, quote.supplier_org_id)
     return {'quotation':record(quote),'lines':[record(l) for l in lines],'attachments':attachments,
+        'supplier_name':supplier.name if supplier else None,
+        'supplier_logo_url':f'/api/v1/files/public/{supplier.logo_file_id}' if supplier and supplier.logo_file_id else None,
         'document':quotation_document(db,quote,lines)}
 
 def invoice(db,quote,lines=None):
@@ -62,9 +65,11 @@ def list_quotes(search:ListSearch=Depends(),org_id:str|None=None,user:User=Depen
     ids=[q.id for q in quotes]
     lines_by_quote={key:[] for key in ids}
     for line in db.scalars(select(QuoteLine).where(QuoteLine.quotation_id.in_(ids))).all():lines_by_quote[line.quotation_id].append(line)
-    suppliers=dict(db.execute(select(Organization.id,Organization.name).where(Organization.id.in_({q.supplier_org_id for q in quotes}))).all())
+    suppliers={row.id:row for row in db.execute(select(Organization.id,Organization.name,Organization.logo_file_id).where(Organization.id.in_({q.supplier_org_id for q in quotes}))).all()}
     rfqs={r.id:r for r in db.scalars(select(RFQ).where(RFQ.id.in_({q.rfq_id for q in quotes}))).all()}
-    return [{**record(q),'supplier_name':suppliers[q.supplier_org_id],'rfq_reference':rfqs[q.rfq_id].reference,
+    return [{**record(q),'supplier_name':suppliers[q.supplier_org_id].name,
+             'supplier_logo_url':f'/api/v1/files/public/{suppliers[q.supplier_org_id].logo_file_id}' if suppliers[q.supplier_org_id].logo_file_id else None,
+             'rfq_reference':rfqs[q.rfq_id].reference,
              'rfq_title':rfqs[q.rfq_id].title,'totals':invoice(db,q,lines_by_quote[q.id])} for q in quotes]
 
 @router.post('/invitations/{invitation_id}/auto-draft',response_model=QuoteDetail)
@@ -161,10 +166,11 @@ def export_quote_pdf(
     from app.modules.procurement.branding import organization_logo
     from reportlab.lib.units import mm
     logo = organization_logo(db, db.get(Organization, quote.supplier_org_id), max_width=48*mm, max_height=18*mm)
+    buyer_logo = organization_logo(db, db.get(Organization, rfq.buyer_org_id), max_width=24*mm, max_height=9*mm)
     from app.modules.verification.service import issue_pdf
     # Submitted quotations (automatic or manual) carry a verification code; drafts do not.
     pdf_bytes = issue_pdf(db, 'quotation', quote, lambda stamp: build_quotation_pdf(
-        doc, lang=lang, template_key=template_key, logo=logo, verification=stamp, draft=stamp is None),
+        doc, lang=lang, template_key=template_key, logo=logo, buyer_logo=buyer_logo, verification=stamp, draft=stamp is None),
         f"quotation-export:{(template_key or 'standard')[:20]}:{'ar' if lang == 'ar' else 'en'}", actor=user)
     safe_ref = ''.join(ch if ch.isalnum() or ch in {'-', '_'} else '_' for ch in str(doc.get('quotation_reference') or quote.id))
     filename = f'Quotation-{safe_ref}-{lang}.pdf'

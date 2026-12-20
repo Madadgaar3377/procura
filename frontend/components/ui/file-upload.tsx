@@ -19,6 +19,9 @@ export function FileUpload({
   multiple = false,
   onSelect,
   onRemove,
+  chooseLabel,
+  replaceLabel,
+  removeLabel,
 }: {
   variant?: 'avatar' | 'logo' | 'document';
   accept: string;
@@ -33,6 +36,9 @@ export function FileUpload({
   multiple?: boolean;
   onSelect: (files: File[]) => void | Promise<void>;
   onRemove?: () => void | Promise<void>;
+  chooseLabel?: string;
+  replaceLabel?: string;
+  removeLabel?: string;
 }) {
   const {arabic} = useLocale();
   const tr = (en: string, ar: string) => (arabic ? ar : en);
@@ -148,8 +154,8 @@ export function FileUpload({
             {busy
               ? tr('Uploading…', 'جارٍ الرفع…')
               : previewUrl
-                ? tr('Replace', 'استبدال')
-                : tr('Choose file', 'اختيار ملف')}
+                ? (replaceLabel || tr('Replace', 'استبدال'))
+                : (chooseLabel || tr('Choose file', 'اختيار ملف'))}
           </Button>
           {previewUrl && onRemove && (
             <Button
@@ -159,7 +165,7 @@ export function FileUpload({
               onClick={() => void onRemove()}
             >
               <IconTrash size={16} aria-hidden="true" />
-              {tr('Remove', 'إزالة')}
+              {removeLabel || tr('Remove', 'إزالة')}
             </Button>
           )}
         </div>

@@ -247,16 +247,33 @@ def build_rfq_pdf(rfq: RFQ, grouped: list[dict], *, buyer=None, logo=None, lang:
                'unit': 'Unit', 'qty': 'Quantity', 'brand': 'Brand'})
 
     story = []
-    if logo is not None:
-        story.extend([logo, Spacer(1, 4 * mm)])
+    usable_width = A4[0] - 32 * mm
+    buyer_block = []
     if buyer is not None:
-        story.append(para(buyer.name, title_style))
-    if buyer is not None:
+        buyer_block.append(para(buyer.name, title_style))
         details = ', '.join(filter(None, [buyer.address, buyer.city, buyer.country, buyer.business_email, buyer.business_phone, buyer.website,
             f"CR: {buyer.cr_number}" if getattr(buyer, 'cr_number', None) else '',
             f"VAT: {buyer.vat_number}" if getattr(buyer, 'vat_number', None) else '']))
         if details:
-            story.append(para(details, meta_style))
+            buyer_block.append(para(details, meta_style))
+    if logo is not None and buyer_block:
+        logo_cell = Table([[logo]], colWidths=[50 * mm], rowHeights=[20 * mm])
+        logo_cell.setStyle(TableStyle([('VALIGN', (0, 0), (-1, -1), 'MIDDLE'), ('ALIGN', (0, 0), (-1, -1), 'CENTER')]))
+        hdr_cells = [buyer_block, logo_cell] if arabic else [logo_cell, buyer_block]
+        hdr_widths = [usable_width - 52 * mm, 52 * mm] if arabic else [52 * mm, usable_width - 52 * mm]
+        hdr_table = Table([hdr_cells], colWidths=hdr_widths)
+        hdr_table.setStyle(TableStyle([
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('LINEBELOW', (0, 0), (-1, 0), 1.2, colors.HexColor('#1E3A8A')),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+            ('LEFTPADDING', (0, 0), (-1, -1), 0),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+        ]))
+        story.extend([hdr_table, Spacer(1, 4 * mm)])
+    else:
+        if logo is not None:
+            story.extend([logo, Spacer(1, 4 * mm)])
+        story.extend(buyer_block)
     story.extend([
         para(f"{labels['title']} — {rfq.reference}", title_style),
         para(f"{labels['rfq_title']}: {rfq.title}  |  {labels['city']}: {rfq.city or '-'}  |  {labels['status']}: {rfq.status}", meta_style),
@@ -317,10 +334,20 @@ def build_rfq_pdf(rfq: RFQ, grouped: list[dict], *, buyer=None, logo=None, lang:
     if verification is not None:
         story.append(verification_panel(verification, width=A4[0] - 32 * mm, lang=lang))
 
+    def later_pages(canvas, document):
+        canvas.saveState()
+        canvas.setFont(font, 7.5)
+        canvas.setFillColor(colors.HexColor('#64748B'))
+        running = f"{buyer.name + ' · ' if buyer else ''}{rfq.reference}"
+        canvas.drawString(16 * mm, A4[1] - 11 * mm, _shape_text(running, arabic))
+        canvas.restoreState()
+        page_footer(canvas, document, arabic=lang == 'ar')
+        draw_footer_line(canvas, verification, lang=lang, draft=draft)
+
     def footer(canvas, document):
         page_footer(canvas, document, arabic=lang == 'ar')
         draw_footer_line(canvas, verification, lang=lang, draft=draft)
-    doc.build(story, onFirstPage=footer, onLaterPages=footer, **build_options(verification))
+    doc.build(story, onFirstPage=footer, onLaterPages=later_pages, **build_options(verification))
     return buf.getvalue()
 
 

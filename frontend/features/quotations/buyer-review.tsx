@@ -14,6 +14,7 @@ import { State } from '@/features/shared/ui';
 import { Button } from '@/components/ui/button';
 import { useLocale } from '@/lib/locale';
 import { useToast } from '@/features/shared/toast';
+import { CompanyMark } from '@/features/rfqs/matching-ui';
 import {
   allowedDecisions, complianceCounts, COMPLIANCE, formatAmount, formatQuantity, isPositive, isTab, leadTime, pageOf, PAGE_SIZES,
   percent, reviewLines, sourceKind, TABS, unquotedItems, validity, vatRates,
@@ -365,7 +366,7 @@ function DecisionPanel({ detail, rfqRevision, onDecided, tr, arabic }: {
             ? tr('The supplier will be notified and a draft purchase order will be prepared. An award cannot be reversed from this page.')
             : tr('The supplier will be notified that their quotation was not selected. A rejected quotation cannot be awarded later.')}</Dialog.Description>
           <dl className={styles.dialogFacts}>
-            <div><dt>{tr('Supplier')}</dt><dd>{detail.supplier_name || doc.supplier?.name || '—'}</dd></div>
+            <div><dt>{tr('Supplier')}</dt><dd style={{display:'inline-flex',alignItems:'center',gap:'8px'}}><CompanyMark name={detail.supplier_name || doc.supplier?.name} logo={detail.supplier_logo_url}/><span>{detail.supplier_name || doc.supplier?.name || '—'}</span></dd></div>
             <div><dt>{tr('Quotation')}</dt><dd>{doc.quotation_reference || '—'}</dd></div>
             <div><dt>{tr('Grand total')}</dt><dd><Money value={doc.totals?.total ?? detail.totals?.total} currency={detail.quotation.currency} strong/></dd></div>
           </dl>

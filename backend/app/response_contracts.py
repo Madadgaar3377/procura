@@ -321,12 +321,14 @@ class QuoteDetail(ResponseModel):
     lines: list[QuoteLineOut]
     totals: Totals | None = None
     supplier_name: str | None = None
+    supplier_logo_url: str | None = None
     rfq_reference: str | None = None
     favorite: bool = False
     attachments: list[RFQAttachmentOut] = Field(default_factory=list)
 
 class QuotationSummary(QuotationOut):
     supplier_name: str
+    supplier_logo_url: str | None = None
     rfq_reference: str
     rfq_title: str
     totals: Totals

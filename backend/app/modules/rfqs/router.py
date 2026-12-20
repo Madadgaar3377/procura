@@ -237,7 +237,7 @@ def close(rfq_id:str,user:User=Depends(current_user),db:Session=Depends(get_db))
     rfq.status='closed'
     from app.modules.notifications.procurement import cancel_unsent_rfq_jobs
     stopped=cancel_unsent_rfq_jobs(db,rfq,'rfq_closed')
-    db.add(Outbox(event='rfq.status_updated',payload={'rfq_id':rfq.id,'status':'closed'},dedupe_key=f'rfq-status:{rfq.id}:closed'))
+    db.add(Outbox(event='rfq.status_updated',payload={'rfq_id':rfq.id,'status':'closed','reopen_count':int(rfq.reopen_count or 0)},dedupe_key=f'rfq-status:{rfq.id}:closed:{int(rfq.reopen_count or 0)}'))
     audit(db,user,'rfq.closed',rfq.buyer_org_id,rfq.id,unsent_jobs_cancelled=stopped);db.commit();return record(rfq)
 
 @router.put('/{rfq_id}', response_model=RFQDetail)
@@ -281,7 +281,7 @@ def cancel(rfq_id:str,user:User=Depends(current_user),db:Session=Depends(get_db)
     rfq.status='cancelled'
     from app.modules.notifications.procurement import cancel_unsent_rfq_jobs
     stopped=cancel_unsent_rfq_jobs(db,rfq,'rfq_cancelled')
-    db.add(Outbox(event='rfq.status_updated',payload={'rfq_id':rfq.id,'status':'cancelled'},dedupe_key=f'rfq-status:{rfq.id}:cancelled'))
+    db.add(Outbox(event='rfq.status_updated',payload={'rfq_id':rfq.id,'status':'cancelled','reopen_count':int(rfq.reopen_count or 0)},dedupe_key=f'rfq-status:{rfq.id}:cancelled:{int(rfq.reopen_count or 0)}'))
     audit(db,user,'rfq.cancelled',rfq.buyer_org_id,rfq.id,unsent_jobs_cancelled=stopped);db.commit()
     return record(rfq)
 
@@ -379,7 +379,7 @@ def upload_attachment(rfq_id:str, request:Request, file:UploadFile=File(...), re
     revision=db.get(RFQRevision,revision_id) if revision_id else None
     if revision_id and (not revision or revision.rfq_id!=rfq.id or revision.status!='pending' or revision.number!=rfq.revision+1 or revision.created_by_user_id!=user.id):
         raise HTTPException(409,'RFQ revision is no longer available for attachments')
-    if rfq.status!='draft' and not revision:raise HTTPException(409,'Only draft or staged revision attachments may be changed')
+    if rfq.status!='draft' and not revision and not user.is_admin:raise HTTPException(409,'Only draft or staged revision attachments may be changed')
     settings=get_settings()
     if settings.is_production and not settings.r2_enabled:raise HTTPException(503,'Private attachment storage is not configured')
     from app.models import StoredFile
@@ -413,7 +413,7 @@ def upload_attachment(rfq_id:str, request:Request, file:UploadFile=File(...), re
         try:
             locked_rfq=db.scalar(select(RFQ).where(RFQ.id==rfq_id).with_for_update())
             locked_revision=db.scalar(select(RFQRevision).where(RFQRevision.id==revision_id).with_for_update()) if revision_id else None
-            if not locked_rfq or (locked_rfq.status!='draft' and not locked_revision) or (revision_id and (not locked_revision or locked_revision.status!='pending' or locked_revision.number!=locked_rfq.revision+1 or locked_revision.created_by_user_id!=user.id)):
+            if not locked_rfq or (locked_rfq.status!='draft' and not locked_revision and not user.is_admin) or (revision_id and (not locked_revision or locked_revision.status!='pending' or locked_revision.number!=locked_rfq.revision+1 or locked_revision.created_by_user_id!=user.id)):
                 raise HTTPException(409,'RFQ attachments can no longer be changed')
             org_member(db,user,locked_rfq.buyer_org_id,{'owner','manager','buyer'})
             current_stored=db.scalar(select(func.count(StoredFile.id)).where(StoredFile.entity_type=='rfq',
@@ -450,7 +450,7 @@ def upload_attachment(rfq_id:str, request:Request, file:UploadFile=File(...), re
     try:
         locked_rfq=db.scalar(select(RFQ).where(RFQ.id==rfq_id).with_for_update())
         locked_revision=db.scalar(select(RFQRevision).where(RFQRevision.id==revision_id).with_for_update()) if revision_id else None
-        if not locked_rfq or (locked_rfq.status!='draft' and not locked_revision) or (revision_id and (not locked_revision or locked_revision.status!='pending' or locked_revision.number!=locked_rfq.revision+1 or locked_revision.created_by_user_id!=user.id)):
+        if not locked_rfq or (locked_rfq.status!='draft' and not locked_revision and not user.is_admin) or (revision_id and (not locked_revision or locked_revision.status!='pending' or locked_revision.number!=locked_rfq.revision+1 or locked_revision.created_by_user_id!=user.id)):
             raise HTTPException(409,'RFQ attachments can no longer be changed')
         org_member(db,user,locked_rfq.buyer_org_id,{'owner','manager','buyer'})
         current_stored=db.scalar(select(func.count(StoredFile.id)).where(StoredFile.entity_type=='rfq',
@@ -528,7 +528,7 @@ def remove_attachment(rfq_id:str,attachment_id:str,revision_id:str|None=None,use
         revision.changes={**revision.changes,'removed_attachments':sorted(set(revision.changes.get('removed_attachments') or [])|{attachment_id})}
         audit(db,user,'rfq.attachment_removal_staged',rfq.buyer_org_id,rfq.id,attachment_id=attachment_id,revision=revision.number)
         db.commit();return {'removed':True}
-    if rfq.status!='draft':raise HTTPException(409,'Only draft attachments may be changed')
+    if rfq.status!='draft' and not user.is_admin:raise HTTPException(409,'Only draft attachments may be changed')
     stored=db.scalar(select(StoredFile).where(StoredFile.id==attachment_id,StoredFile.entity_type=='rfq',StoredFile.entity_id==rfq.id))
     if stored and stored.deleted_at is None:
         from datetime import UTC,datetime
@@ -547,4 +547,6 @@ def remove_attachment(rfq_id:str,attachment_id:str,revision_id:str|None=None,use
     return {'removed':True}
 
 from .revisions import router as revisions_router
+from .lifecycle import router as lifecycle_router
 router.include_router(revisions_router)
+router.include_router(lifecycle_router)

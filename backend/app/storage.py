@@ -70,7 +70,7 @@ def bucket_for(bucket_type: str) -> str:
     raise ValueError('Invalid bucket type')
 
 
-_PUBLIC_KEY_PREFIXES = ('public/', 'profiles/avatars/')
+_PUBLIC_KEY_PREFIXES = ('public/', 'profiles/avatars/', 'suppliers/', 'organizations/')
 
 
 def public_object_url(key: str) -> str:
@@ -209,8 +209,10 @@ def validate_file_content(
 
     suffix = PurePath((filename or '').replace('\\', '/')).suffix.lower()
     declared = (content_type or '').split(';', 1)[0].strip().lower()
+    if suffix == '.svg' or declared == 'image/svg+xml':
+        raise StorageValidationError(415, 'SVG files are not supported for security reasons. Please upload a PNG, JPEG, or WebP image.')
     if suffix not in allowed or declared not in allowed[suffix]:
-        raise StorageValidationError(415, 'Unsupported file type')
+        raise StorageValidationError(415, 'Unsupported file type. Allowed formats: PNG, JPEG, WebP.')
 
     def _reject_disguised_or_mismatch(mismatch_msg: str) -> None:
         head = content[:512].lstrip().lower()
