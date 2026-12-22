@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import { IconArrowUpRight, IconChevronLeft, IconChevronRight, IconDownload, IconRefresh } from '@tabler/icons-react';
+import { IconArrowUpRight, IconChevronLeft, IconChevronRight, IconDownload, IconFileSpreadsheet, IconRefresh } from '@tabler/icons-react';
 import { apiUrl } from '@/lib/api/client';
 import type { Schemas } from '@/lib/api/generated/schema';
 import { Button } from '@/components/ui/button';
@@ -89,21 +89,28 @@ function Delivery({ email, sms, emailReason, smsReason, tr }: { email?: string |
 }
 
 export function InvitationsPanel({ data, loading, fetching, error, reload, page, setPage, selected, setSelected, eligible, reminding,
-  remindersEnabled, remindersDisabledReason, sendReminders, pendingTotal, compareHref, tr, arabic }: {
+  remindersEnabled, remindersDisabledReason, sendReminders, pendingTotal, compareHref, onExportSelected, tr, arabic }: {
   data?: Schemas['MatchResults']; loading: boolean; fetching: boolean; error?: Error; reload: () => void;
   page: PageQuery; setPage: (page: PageQuery) => void; selected: string[]; setSelected: (ids: string[]) => void;
   eligible: Set<string>; reminding: boolean; remindersEnabled: boolean; remindersDisabledReason: string;
-  sendReminders: (ids?: string[]) => Promise<void>; pendingTotal: number; compareHref: string; tr: Translate; arabic: boolean;
+  sendReminders: (ids?: string[]) => Promise<void>; pendingTotal: number; compareHref: string;
+  onExportSelected?: (supplierOrgIds: string[]) => void; tr: Translate; arabic: boolean;
 }) {
   const rows: Invitation[] = data?.invitations || [];
   const total = data?.invitation_total ?? data?.invited_suppliers ?? 0;
   const eligibleOnPage = rows.filter(row => eligible.has(row.id)).map(row => row.id);
+  const selectedSupplierIds = [...new Set(rows.filter(row => selected.includes(row.id)).map(row => row.supplier_org_id))];
   const allSelected = eligibleOnPage.length > 0 && eligibleOnPage.every(id => selected.includes(id));
   const columns = 7;
   return <div className={styles.panelBody}>
     <div className={styles.toolbar}>
       <p className={styles.note}>{tr('A recorded invitation does not confirm email or SMS delivery.')}</p>
       <div className={styles.toolbarActions}>
+        {onExportSelected && selectedSupplierIds.length > 0 && (
+          <Button size="sm" variant="outline" onClick={() => onExportSelected(selectedSupplierIds)}>
+            <IconFileSpreadsheet size={14} />{tr('Export Selected to Excel')} ({selectedSupplierIds.length})
+          </Button>
+        )}
         {remindersEnabled ? <>
           <Button size="sm" disabled={!selected.length || reminding} onClick={() => void sendReminders(selected)}>
             {reminding ? tr('Sending…') : `${tr('Remind selected')}${selected.length ? ` (${selected.length})` : ''}`}</Button>

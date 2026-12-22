@@ -1001,3 +1001,58 @@ def respond(invitation_id:str,action:str,user:User=Depends(current_user),db:Sess
     ))
     audit(db,user,'rfq.invitation_'+action,inv.supplier_org_id,inv.id);db.commit()
     return record(inv)
+
+
+from typing import Literal
+from pydantic import BaseModel, Field
+
+
+class SupplierExportIn(BaseModel):
+    supplier_ids: list[str] = Field(min_length=1, max_length=1000)
+    scope: Literal['product', 'potential', 'total', 'invitations'] = 'product'
+    columns: list[str] | None = None
+    filename: str | None = Field(default=None, max_length=160)
+
+
+@router.post('/rfqs/{rfq_id}/export-suppliers.xlsx')
+def export_selected_suppliers_xlsx(
+    rfq_id: str,
+    payload: SupplierExportIn,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    from io import BytesIO
+    from fastapi.responses import StreamingResponse
+    from .export_excel import build_selected_suppliers_workbook, sanitize_export_filename
+
+    content, default_filename, exported_count, skipped_count = build_selected_suppliers_workbook(
+        db,
+        rfq_id=rfq_id,
+        supplier_ids=payload.supplier_ids,
+        scope=payload.scope,
+        columns=payload.columns,
+        user=user,
+    )
+    rfq = db.get(RFQ, rfq_id)
+    filename = sanitize_export_filename(payload.filename, rfq.reference if rfq else rfq_id) if payload.filename else default_filename
+    audit(
+        db,
+        user,
+        'rfq.suppliers_exported',
+        rfq.buyer_org_id if rfq else None,
+        rfq_id,
+        scope=payload.scope,
+        exported_count=exported_count,
+        skipped_count=skipped_count,
+    )
+    db.commit()
+    return StreamingResponse(
+        BytesIO(content),
+        media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        headers={
+            'Content-Disposition': f'attachment; filename="{filename}"',
+            'X-Exported-Count': str(exported_count),
+            'X-Skipped-Count': str(skipped_count),
+            'Cache-Control': 'private, no-store',
+        },
+    )

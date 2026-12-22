@@ -29,6 +29,7 @@ import {
 import { SupplierPanel } from './matching-supplier-table';
 import { Sheet, type ActionContext } from './matching-ui';
 import { SupplierActionsBar, SupplierDetails } from './matching-supplier-drawer';
+import { MatchingExportModal, type ExportScope } from './matching-export-modal';
 
 type Favorite = { supplier_org_id: string; name: string; profile_url?: string | null };
 type MatchResults = Schemas['MatchResults'];
@@ -125,6 +126,15 @@ export function Matching({
   const [pollRevision, setPollRevision] = useState(0);
   const [pollState] = useState(() => ({ key: '', started: 0, lastAdvance: 0, evaluated: 0, count: 0, wasBusy: false, rfq: '' }));
   const [detail, setDetail] = useState<Match | null>(null);
+  const [selectedExport, setSelectedExport] = useState<{ rfq: string; byTab: Record<SupplierView, string[]> }>({
+    rfq: currentId, byTab: { product: [], potential: [], total: [] },
+  });
+  const [exportModal, setExportModal] = useState<{ scope: ExportScope; supplierIds: string[] } | null>(null);
+  const exportByTab = selectedExport.rfq === currentId ? selectedExport.byTab : { product: [], potential: [], total: [] };
+  const setTabSelection = (view: SupplierView) => (ids: string[]) => setSelectedExport(prev => ({
+    rfq: currentId,
+    byTab: { ...(prev.rfq === currentId ? prev.byTab : { product: [], potential: [], total: [] }), [view]: [...new Set(ids)] },
+  }));
   const [busyIds, setBusyIds] = useState<string[]>([]);
   // Guards against a second click before React re-renders the disabled state.
   const inFlight = useRef<Set<string>>(new Set());
@@ -450,13 +460,18 @@ export function Matching({
       <section className={styles.panel} role="tabpanel" id="matching-tabpanel" aria-labelledby={`matching-tab-${tab}`}>
         {isSupplierView(tab) && <SupplierPanel key={tab} view={tab} label={tr(TAB_LABELS[tab])} pagerLabel={tr(`${TAB_LABELS[tab]} pages`)}
           query={views[tab]} setQuery={setSupplierQuery(tab)} result={supplierQueries[tab]} city={rfq?.city} saved={saved} can={can}
-          busyIds={busyIds} onAction={runAction} inviteMany={invitePotential} busyMatching={state.busy} tr={tr} arabic={arabic}/>}
+          busyIds={busyIds} onAction={runAction} inviteMany={invitePotential}
+          selectedIds={exportByTab[tab]} onSelectionChange={setTabSelection(tab)}
+          onExport={() => setExportModal({ scope: tab, supplierIds: exportByTab[tab] })}
+          busyMatching={state.busy} tr={tr} arabic={arabic}/>}
         {tab === 'invitations' && <InvitationsPanel data={invitationResults.data} loading={invitationResults.loading} fetching={invitationResults.fetching}
           error={invitationResults.error} reload={invitationResults.reload} page={views.invitations}
           setPage={page => updateViews(current => ({ ...current, invitations: page }))}
           selected={reminders} setSelected={setSelectedReminders} eligible={eligibleReminderIds} reminding={reminding}
           remindersEnabled={remindersEnabled} remindersDisabledReason={remindersDisabledReason} sendReminders={sendReminders}
-          pendingTotal={pendingTotal} compareHref={compareHref} tr={tr} arabic={arabic}/>}
+          pendingTotal={pendingTotal} compareHref={compareHref}
+          onExportSelected={supplierIds => setExportModal({ scope: 'invitations', supplierIds })}
+          tr={tr} arabic={arabic}/>}
         {tab === 'quotations' && <QuotationsPanel data={quotationsSummary.data} loading={quotationsSummary.loading} fetching={quotationsSummary.fetching}
           error={quotationsSummary.error} reload={quotationsSummary.reload} page={views.quotations}
           setPage={page => updateViews(current => ({ ...current, quotations: page }))} rfqId={currentId} tr={tr} t={t} arabic={arabic}/>}
@@ -475,5 +490,17 @@ export function Matching({
         busy={busyIds.includes(detailMatch.supplier_org_id)} onAction={runAction} tr={tr}/>}>
       {detailMatch && <SupplierDetails match={detailMatch} city={rfq?.city} tr={tr} arabic={arabic}/>}
     </Sheet>
+    {exportModal && currentId && (
+      <MatchingExportModal
+        open
+        rfqId={currentId}
+        rfqReference={rfq?.reference || currentId}
+        scope={exportModal.scope}
+        supplierIds={exportModal.supplierIds}
+        onClose={() => setExportModal(null)}
+        tr={tr}
+        arabic={arabic}
+      />
+    )}
   </div>;
 }

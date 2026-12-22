@@ -702,6 +702,9 @@
   "matching/invitations/{invitation_id}/{action}": [
     "POST"
   ],
+  "matching/rfqs/{rfq_id}/export-suppliers.xlsx": [
+    "POST"
+  ],
   "pricebooks/policy": [
     "GET"
   ],

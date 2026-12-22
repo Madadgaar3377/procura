@@ -14236,6 +14236,61 @@
         }
       }
     },
+    "/api/v1/matching/rfqs/{rfq_id}/export-suppliers.xlsx": {
+      "post": {
+        "tags": [
+          "Supplier Matching"
+        ],
+        "summary": "Export Selected Suppliers Xlsx",
+        "operationId": "export_selected_suppliers_xlsx_api_v1_matching_rfqs__rfq_id__export_suppliers_xlsx_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "rfq_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Rfq Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SupplierExportIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/pricebooks/policy": {
       "get": {
         "tags": [
@@ -42761,6 +42816,61 @@
           "category_id"
         ],
         "title": "SupplierContactCapabilityInput"
+      },
+      "SupplierExportIn": {
+        "properties": {
+          "supplier_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 1000,
+            "minItems": 1,
+            "title": "Supplier Ids"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "product",
+              "potential",
+              "total",
+              "invitations"
+            ],
+            "title": "Scope",
+            "default": "product"
+          },
+          "columns": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Columns"
+          },
+          "filename": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 160
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filename"
+          }
+        },
+        "type": "object",
+        "required": [
+          "supplier_ids"
+        ],
+        "title": "SupplierExportIn"
       },
       "SupplierImportConfirmation": {
         "properties": {

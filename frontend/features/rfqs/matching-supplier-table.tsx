@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from 'react';
 import {
-  IconAdjustmentsHorizontal, IconAlertCircle, IconBookmarkFilled, IconChevronDown, IconInfoCircle, IconMapPin, IconSearch, IconSend, IconX,
+  IconAdjustmentsHorizontal, IconAlertCircle, IconBookmarkFilled, IconChevronDown, IconFileSpreadsheet, IconInfoCircle, IconMapPin, IconSearch, IconSend, IconX,
 } from '@tabler/icons-react';
 import type { Schemas } from '@/lib/api/generated/schema';
 import {
@@ -198,13 +198,12 @@ function SupplierRow({ match, city, columns, selectable, selected, onSelect, exp
 }) {
   const detailsId = `match-details-${match.id}`;
   const name = match.supplier_name || tr('Supplier profile');
-  const invitable = isPotential(match) && invitationKey(match) === 'not_invited';
   return <>
-    <tr className={styles.supplierRow} data-expanded={expanded} data-recommended={isProductMatch(match)} aria-busy={busy}
+    <tr className={styles.supplierRow} data-expanded={expanded} data-selected={selected} data-recommended={isProductMatch(match)} aria-busy={busy}
       onClick={event => { if (!(event.target as HTMLElement).closest('a,button,input,label,[role="menu"]')) onAction(match, 'details'); }}>
-      {selectable && <td data-cell="select" className={styles.checkCol}>{invitable
-        ? <input type="checkbox" checked={selected} disabled={busy} aria-label={`${tr('Select')} ${name}`} onChange={event => onSelect(event.target.checked)}/>
-        : null}</td>}
+      {selectable && <td data-cell="select" className={styles.checkCol}>
+        <input type="checkbox" checked={selected} disabled={busy} aria-label={`${tr('Select')} ${name}`} onChange={event => onSelect(event.target.checked)}/>
+      </td>}
       <td data-cell="expand" className={styles.expandCol}><button type="button" className={styles.expand} aria-expanded={expanded} aria-controls={detailsId}
         aria-label={`${tr('Matching details')}: ${name}`} onClick={onExpand}><IconChevronDown size={16}/></button></td>
       <td data-cell="supplier"><div className={styles.supplierCell}>
@@ -227,34 +226,34 @@ function SupplierRow({ match, city, columns, selectable, selected, onSelect, exp
   </>;
 }
 
-export function SupplierPanel({ view, label, pagerLabel, query, setQuery, result, city, saved, can, busyIds, onAction, inviteMany, busyMatching, tr, arabic }: {
+export function SupplierPanel({ view, label, pagerLabel, query, setQuery, result, city, saved, can, busyIds, onAction, inviteMany, selectedIds, onSelectionChange, onExport, busyMatching, tr, arabic }: {
   view: SupplierView; label: string; pagerLabel: string; query: SupplierQuery; setQuery: (next: Partial<SupplierQuery>) => void;
   result: { data?: MatchResults; loading: boolean; fetching: boolean; error?: Error; reload: () => void };
   city?: string | null; saved: (id: string) => boolean; can: ActionContext; busyIds: string[];
   onAction: (match: Match, action: SupplierAction) => void; inviteMany: (ids: string[]) => Promise<boolean>;
+  selectedIds: string[]; onSelectionChange: (ids: string[]) => void; onExport: () => void;
   busyMatching: boolean; tr: Translate; arabic: boolean;
 }) {
   const [expanded, setExpanded] = useState('');
-  const [selected, setSelected] = useState<string[]>([]);
   const [inviting, setInviting] = useState(false);
   const data = result.data;
   const rows = data?.matches || [];
   const total = data?.page_total ?? (view === 'product' ? data?.product_matches : view === 'potential' ? data?.potential_suppliers : data?.total_results) ?? 0;
   const filtered = activeFilterCount(query) > 0 || !!query.q;
-  // Bulk invitation is a buyer decision for potential suppliers only, one page at a time.
-  const selectable = view === 'potential' && can.invite;
-  const invitable = rows.filter(row => isPotential(row) && invitationKey(row) === 'not_invited').map(row => row.supplier_org_id);
-  const chosen = selected.filter(id => invitable.includes(id));
-  const columns = selectable ? 8 : 7;
+  const selectable = true;
+  const pageIds = rows.map(row => row.supplier_org_id);
+  const invitableIds = new Set(rows.filter(row => isPotential(row) && invitationKey(row) === 'not_invited').map(row => row.supplier_org_id));
+  const invitableChosen = selectedIds.filter(id => invitableIds.has(id));
+  const columns = 8;
   const nameSort = query.sort === 'name' ? 'ascending' : query.sort === 'name_desc' ? 'descending' : 'none';
   const empty = view === 'product' ? tr('No supplier lists the requested products in its own product data.')
     : view === 'potential' ? tr('No potential suppliers: category fallback was not needed or found no supplier.')
     : tr('No supplier results recorded yet.');
   const clear = () => setQuery({ ...emptySupplierQuery(), sort: query.sort, limit: query.limit });
   const inviteSelected = async () => {
-    if (inviting || !chosen.length) return;
+    if (inviting || !invitableChosen.length) return;
     setInviting(true);
-    try { if (await inviteMany(chosen)) setSelected([]); } finally { setInviting(false); }
+    try { if (await inviteMany(invitableChosen)) onSelectionChange(selectedIds.filter(id => !invitableIds.has(id))); } finally { setInviting(false); }
   };
   let body: ReactNode;
   if (result.error && !data) body = <ErrorRow error={result.error} retry={result.reload} columns={columns} tr={tr}/>;
@@ -265,29 +264,31 @@ export function SupplierPanel({ view, label, pagerLabel, query, setQuery, result
     : busyMatching ? <><strong>{tr('Matching is underway.')}</strong><span>{tr('Suppliers will appear here as soon as they are evaluated.')}</span></>
     : <><strong>{empty}</strong>{view === 'product' && data?.explanation && <span>{data.explanation}</span>}</>}</EmptyRow>;
   else body = rows.map(match => <SupplierRow key={match.id} match={match} city={city} columns={columns} selectable={selectable}
-    selected={chosen.includes(match.supplier_org_id)}
-    onSelect={checked => setSelected(current => checked ? [...new Set([...current, match.supplier_org_id])] : current.filter(id => id !== match.supplier_org_id))}
+    selected={selectedIds.includes(match.supplier_org_id)}
+    onSelect={checked => onSelectionChange(checked ? [...new Set([...selectedIds, match.supplier_org_id])] : selectedIds.filter(id => id !== match.supplier_org_id))}
     expanded={expanded === match.id} onExpand={() => setExpanded(value => value === match.id ? '' : match.id)}
-    saved={saved(match.supplier_org_id)} can={can} busy={busyIds.includes(match.supplier_org_id) || (inviting && chosen.includes(match.supplier_org_id))}
+    saved={saved(match.supplier_org_id)} can={can} busy={busyIds.includes(match.supplier_org_id) || (inviting && invitableChosen.includes(match.supplier_org_id))}
     onAction={onAction} tr={tr}/>);
-  const allSelected = invitable.length > 0 && invitable.every(id => chosen.includes(id));
+  const allSelected = pageIds.length > 0 && pageIds.every(id => selectedIds.includes(id));
   return <div className={styles.panelBody}>
     <ScopeNote view={view} tr={tr}/>
     <SupplierToolbar view={view} query={query} setQuery={setQuery} options={data?.filter_options} tr={tr}/>
     {view === 'product' && <ItemOutcomes rows={data?.item_summaries} tr={tr}/>}
-    {selectable && chosen.length > 0 && <div className={styles.bulkBar} role="region" aria-label={tr('Bulk actions')}>
-      <span role="status">{chosen.length} {tr('selected')}</span>
-      <button type="button" className={styles.primaryButton} disabled={inviting} onClick={() => void inviteSelected()}>
-        <IconSend size={15}/>{inviting ? tr('Sending…') : `${tr('Invite selected')} (${chosen.length})`}</button>
-      <button type="button" className={styles.textLink} disabled={inviting} onClick={() => setSelected([])}>{tr('Clear selection')}</button>
+    {selectedIds.length > 0 && <div className={styles.bulkBar} role="region" aria-label={tr('Bulk actions')}>
+      <span role="status">{selectedIds.length} {tr(selectedIds.length === 1 ? 'supplier selected' : 'suppliers selected')}</span>
+      <button type="button" className={styles.primaryButton} disabled={inviting} onClick={onExport}>
+        <IconFileSpreadsheet size={15}/>{tr('Export Selected to Excel')}</button>
+      {view === 'potential' && can.invite && invitableChosen.length > 0 && <button type="button" className={styles.secondaryButton} disabled={inviting} onClick={() => void inviteSelected()}>
+        <IconSend size={15}/>{inviting ? tr('Sending…') : `${tr('Invite selected')} (${invitableChosen.length})`}</button>}
+      <button type="button" className={styles.textLink} disabled={inviting} onClick={() => onSelectionChange([])}>{tr('Clear Selection')}</button>
     </div>}
     <div className={styles.tableWrap} data-busy={result.fetching && !!data} aria-busy={result.fetching}>
       <table className={`${styles.table} ${styles.supplierTable}`}>
         <caption className={styles.srOnly}>{label}</caption>
         <thead><tr>
-          {selectable && <th scope="col" className={styles.checkCol}><input type="checkbox" checked={allSelected} disabled={!invitable.length || inviting}
-            aria-label={tr('Select all potential suppliers on this page')}
-            onChange={event => setSelected(event.target.checked ? invitable : [])}/></th>}
+          <th scope="col" className={styles.checkCol}><input type="checkbox" checked={allSelected} disabled={!pageIds.length || inviting}
+            aria-label={tr('Select all suppliers on this page')}
+            onChange={event => onSelectionChange(event.target.checked ? [...new Set([...selectedIds, ...pageIds])] : selectedIds.filter(id => !pageIds.includes(id)))}/></th>
           <th scope="col" className={styles.expandCol}><span className={styles.srOnly}>{tr('Details')}</span></th>
           <th scope="col" aria-sort={nameSort}><button type="button" className={styles.sortButton}
             onClick={() => setQuery({ sort: query.sort === 'name' ? 'name_desc' : 'name' })}>{tr('Supplier')}<IconChevronDown size={13} data-dir={nameSort}/></button></th>
@@ -301,6 +302,6 @@ export function SupplierPanel({ view, label, pagerLabel, query, setQuery, result
       </table>
     </div>
     <Pager offset={query.offset} limit={query.limit} total={total} noun="suppliers" label={pagerLabel}
-      busy={result.fetching} onChange={page => { setSelected([]); setQuery(page); }} tr={tr} arabic={arabic}/>
+      busy={result.fetching} onChange={page => setQuery(page)} tr={tr} arabic={arabic}/>
   </div>;
 }

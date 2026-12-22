@@ -68,7 +68,7 @@ function view({data=fixture,arabic=false,cooldown=false,embedded=false,id,admin=
  const local={...shared,'./matching-panels':panels,'./matching-ui':ui};
  const table=compile(path.join(rfqsDir,'matching-supplier-table.tsx'),local);
  const drawer=compile(path.join(rfqsDir,'matching-supplier-drawer.tsx'),local);
- const component=compile(path.join(rfqsDir,'matched-suppliers.tsx'),{...local,'./matching-supplier-table':table,'./matching-supplier-drawer':drawer});
+ const component=compile(path.join(rfqsDir,'matched-suppliers.tsx'),{...local,'./matching-supplier-table':table,'./matching-supplier-drawer':drawer,'./matching-export-modal':{MatchingExportModal:()=>null}});
  function expand(node){if(Array.isArray(node))return node.map(expand);if(!React.isValidElement(node))return node;if(typeof node.type==='function')return expand(node.type(node.props));return React.cloneElement(node,{},...React.Children.toArray(expand(node.props.children)));}
  const render=()=>{cursor=0;return expand(component.Matching({id:id||undefined,embedded}));};
  return{render,state,requests,writes,messages,store,confirms};
@@ -370,8 +370,9 @@ test('bulk invitation of potential suppliers is confirmed and limited to uninvit
  for(const confirm of [false,true]){
   const v=view({id:'r1',confirm,data:{...fixture,matches:rows}});let tree=v.render();tab(tree,'Potential Suppliers').props.onClick();tree=v.render();
   const boxes=nodes(tree).filter(node=>node.type==='input'&&node.props.type==='checkbox'&&/^Select (Potential|Already)/.test(node.props['aria-label']||''));
-  assert.deepEqual(boxes.map(node=>node.props['aria-label']),['Select Potential One','Select Potential Two'],'invited suppliers cannot be selected');
-  nodes(tree).find(node=>node.props['aria-label']==='Select all potential suppliers on this page').props.onChange({target:{checked:true}});tree=v.render();
+  assert.deepEqual(boxes.map(node=>node.props['aria-label']),['Select Potential One','Select Potential Two','Select Already Invited'],'all rows selectable for export');
+  nodes(tree).find(node=>node.props['aria-label']==='Select all suppliers on this page').props.onChange({target:{checked:true}});tree=v.render();
+  assert.ok(find(tree,'button','Export Selected to Excel'));
   await find(tree,'button','Invite selected (2)').props.onClick();await flush();
   assert.equal(v.confirms.length,1);assert.match(v.confirms[0],/2 potential suppliers/);
   if(confirm)assert.deepEqual(JSON.parse(v.writes[0].body),{supplier_org_ids:['sp1','sp2']});

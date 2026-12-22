@@ -210,6 +210,7 @@
 /* Supplier rows */
 .supplierRow { cursor: pointer; }
 .supplierRow[data-expanded="true"] td { background: #f8fafd; border-block-end-color: transparent; }
+.supplierRow[data-selected="true"] td { background: #eff6ff; }
 .supplierRow[aria-busy="true"] { opacity: .6; }
 .expand { display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid transparent; border-radius: 7px; background: none; color: var(--muted); cursor: pointer; }
 .expand:hover { border-color: var(--line); background: var(--surface); }
