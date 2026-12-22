@@ -274,13 +274,17 @@ export function SupplierPanel({ view, label, pagerLabel, query, setQuery, result
     <ScopeNote view={view} tr={tr}/>
     <SupplierToolbar view={view} query={query} setQuery={setQuery} options={data?.filter_options} tr={tr}/>
     {view === 'product' && <ItemOutcomes rows={data?.item_summaries} tr={tr}/>}
-    {selectedIds.length > 0 && <div className={styles.bulkBar} role="region" aria-label={tr('Bulk actions')}>
+    {selectedIds.length > 0 ? <div className={styles.bulkBar} role="region" aria-label={tr('Bulk actions')}>
       <span role="status">{selectedIds.length} {tr(selectedIds.length === 1 ? 'supplier selected' : 'suppliers selected')}</span>
       <button type="button" className={styles.primaryButton} disabled={inviting} onClick={onExport}>
         <IconFileSpreadsheet size={15}/>{tr('Export Selected to Excel')}</button>
       {view === 'potential' && can.invite && invitableChosen.length > 0 && <button type="button" className={styles.secondaryButton} disabled={inviting} onClick={() => void inviteSelected()}>
         <IconSend size={15}/>{inviting ? tr('Sending…') : `${tr('Invite selected')} (${invitableChosen.length})`}</button>}
       <button type="button" className={styles.textLink} disabled={inviting} onClick={() => onSelectionChange([])}>{tr('Clear Selection')}</button>
+    </div> : <div className={styles.toolbar} style={{ justifyContent: 'flex-end', alignItems: 'center', gap: '10px' }}>
+      <span className={styles.muted}>{tr('Select suppliers using the checkboxes to export to Excel.')}</span>
+      <button type="button" className={styles.secondaryButton} disabled title={tr('Select at least one supplier before exporting.')}>
+        <IconFileSpreadsheet size={15}/>{tr('Export Selected to Excel')}</button>
     </div>}
     <div className={styles.tableWrap} data-busy={result.fetching && !!data} aria-busy={result.fetching}>
       <table className={`${styles.table} ${styles.supplierTable}`}>

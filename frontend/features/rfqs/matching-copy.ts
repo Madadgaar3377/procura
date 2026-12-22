@@ -48,6 +48,7 @@ export const matchingArabic: Record<string, string> = {
   'unavailable skipped': 'غير متاح تم تجاوزه',
   'Export failed': 'فشل التصدير',
   'Select at least one supplier before exporting.': 'حدد مورداً واحداً على الأقل قبل التصدير.',
+  'Select suppliers using the checkboxes to export to Excel.': 'حدد الموردين باستخدام مربعات الاختيار للتصدير إلى Excel.',
   'Product Matches': 'تطابقات المنتج',
   'Potential Suppliers': 'موردون محتملون',
   'Total Results': 'إجمالي النتائج',

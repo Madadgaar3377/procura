@@ -106,9 +106,15 @@ export function InvitationsPanel({ data, loading, fetching, error, reload, page,
     <div className={styles.toolbar}>
       <p className={styles.note}>{tr('A recorded invitation does not confirm email or SMS delivery.')}</p>
       <div className={styles.toolbarActions}>
-        {onExportSelected && selectedSupplierIds.length > 0 && (
-          <Button size="sm" variant="outline" onClick={() => onExportSelected(selectedSupplierIds)}>
-            <IconFileSpreadsheet size={14} />{tr('Export Selected to Excel')} ({selectedSupplierIds.length})
+        {onExportSelected && (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!selectedSupplierIds.length}
+            title={!selectedSupplierIds.length ? tr('Select at least one supplier before exporting.') : undefined}
+            onClick={() => onExportSelected(selectedSupplierIds)}
+          >
+            <IconFileSpreadsheet size={14} />{tr('Export Selected to Excel')}{selectedSupplierIds.length ? ` (${selectedSupplierIds.length})` : ''}
           </Button>
         )}
         {remindersEnabled ? <>
