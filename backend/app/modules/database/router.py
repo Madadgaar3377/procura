@@ -75,6 +75,7 @@ def performance_metrics(db: Session = Depends(get_db), admin=Depends(admin_user)
     except Exception:
         queue_counts = {'error': 'unavailable'}
 
+    from app.main import http_metrics
     return {
         'database': {
             'healthy': db_healthy,
@@ -83,6 +84,7 @@ def performance_metrics(db: Session = Depends(get_db), admin=Depends(admin_user)
             'pool': get_pool_status(),
             'queries': query_metrics(),
         },
+        'http': http_metrics(),
         'redis': redis_metrics(),
         'cache': catalog_cache.metrics(),
         'queue': {

@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
 from app.database import get_db
-from app.models import RFQ, RFQRevision, Category, Invitation, Material, MeasurementUnit, Member, Organization, Outbox, RFQItem, User
+from app.models import RFQ, RFQRevision, Category, Invitation, Material, MeasurementUnit, Member, Organization, Outbox, Quotation, RFQItem, User
 from app.response_contracts import RFQAttachmentOut, RFQAttachmentRemovalOut, RFQDetail, RFQOut
 from app.schemas import RFQIn, RFQReminderIn
 from app.search import ListSearch
@@ -232,9 +232,14 @@ def publish(rfq_id:str,user:User=Depends(current_user),db:Session=Depends(get_db
 def close(rfq_id:str,user:User=Depends(current_user),db:Session=Depends(get_db)):
     rfq=db.scalar(select(RFQ).where(RFQ.id==rfq_id).with_for_update())
     if not rfq:raise HTTPException(404,'RFQ not found')
-    org_member(db,user,rfq.buyer_org_id,{'owner','manager','buyer'})
+    if not user.is_admin:
+        org_member(db,user,rfq.buyer_org_id,{'owner','manager','buyer'})
+    if rfq.status=='closed':
+        return record(rfq)
     if rfq.status not in {'published','collecting_quotes','review'}:raise HTTPException(409,'Cannot close RFQ')
     rfq.status='closed'
+    rfq.updated_at=datetime.now(UTC)
+    rfq.updated_by_user_id=user.id
     from app.modules.notifications.procurement import cancel_unsent_rfq_jobs
     stopped=cancel_unsent_rfq_jobs(db,rfq,'rfq_closed')
     db.add(Outbox(event='rfq.status_updated',payload={'rfq_id':rfq.id,'status':'closed','reopen_count':int(rfq.reopen_count or 0)},dedupe_key=f'rfq-status:{rfq.id}:closed:{int(rfq.reopen_count or 0)}'))
@@ -276,9 +281,16 @@ def update_draft(rfq_id:str,payload:RFQIn,user:User=Depends(current_user),db:Ses
 def cancel(rfq_id:str,user:User=Depends(current_user),db:Session=Depends(get_db)):
     rfq=db.scalar(select(RFQ).where(RFQ.id==rfq_id).with_for_update())
     if not rfq:raise HTTPException(404,'RFQ not found')
-    org_member(db,user,rfq.buyer_org_id,{'owner','manager','buyer'})
-    if rfq.status in {'closed','cancelled'}:raise HTTPException(409,'RFQ already finished')
+    if not user.is_admin:
+        org_member(db,user,rfq.buyer_org_id,{'owner','manager','buyer'})
+    if rfq.status=='cancelled':
+        return record(rfq)
+    if rfq.status in {'closed','expired'}:raise HTTPException(409,'Closed or expired RFQs cannot be cancelled')
+    if db.scalar(select(Quotation.id).where(Quotation.rfq_id==rfq.id,Quotation.status=='awarded').limit(1)):
+        raise HTTPException(409,'Awarded RFQs cannot be cancelled')
     rfq.status='cancelled'
+    rfq.updated_at=datetime.now(UTC)
+    rfq.updated_by_user_id=user.id
     from app.modules.notifications.procurement import cancel_unsent_rfq_jobs
     stopped=cancel_unsent_rfq_jobs(db,rfq,'rfq_cancelled')
     db.add(Outbox(event='rfq.status_updated',payload={'rfq_id':rfq.id,'status':'cancelled','reopen_count':int(rfq.reopen_count or 0)},dedupe_key=f'rfq-status:{rfq.id}:cancelled:{int(rfq.reopen_count or 0)}'))

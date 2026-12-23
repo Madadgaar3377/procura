@@ -16,8 +16,11 @@ from __future__ import annotations
 import argparse
 import imaplib
 import logging
+import os
 import ssl
 import time
+
+os.environ.setdefault('PROCURA_DB_ROLE', 'worker')
 
 from app.config import get_settings
 from app.database import SessionLocal

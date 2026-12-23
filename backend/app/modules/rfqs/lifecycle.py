@@ -169,12 +169,14 @@ def _apply_quotation_review_flags(
 @router.get('/{rfq_id}/reopen-preview', response_model=ReopenPreviewOut)
 def reopen_preview(
     rfq_id: str,
-    user: User = Depends(admin_user),
+    user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
     rfq = db.get(RFQ, rfq_id)
     if not rfq:
         raise HTTPException(404, 'RFQ not found')
+    if not user.is_admin:
+        org_member(db, user, rfq.buyer_org_id, {'owner', 'manager', 'buyer'})
     quotes = db.scalars(select(Quotation.status).where(Quotation.rfq_id == rfq.id)).all()
     invs = db.scalars(select(Invitation.status).where(Invitation.rfq_id == rfq.id)).all()
     has_awarded = any(s == 'awarded' for s in quotes)
@@ -212,7 +214,7 @@ def reopen_rfq(
     rfq_id: str,
     payload: RFQReopenIn,
     run_now: bool = Query(True, description='Run matching immediately within publish time budget'),
-    user: User = Depends(admin_user),
+    user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
     from .router import contents
@@ -220,11 +222,35 @@ def reopen_rfq(
     rfq = db.scalar(select(RFQ).where(RFQ.id == rfq_id).with_for_update())
     if not rfq:
         raise HTTPException(404, 'RFQ not found')
+    if not user.is_admin:
+        org_member(db, user, rfq.buyer_org_id, {'owner', 'manager', 'buyer'})
+    current_rev = int(rfq.revision or 0)
+    if (
+        rfq.status in OPEN_STATUSES
+        and current_rev == payload.expected_revision + 1
+        and rfq.reopened_by_user_id == user.id
+        and as_utc(rfq.response_deadline) == as_utc(payload.new_deadline)
+    ):
+        quotations_count = int(db.scalar(select(func.count(Quotation.id)).where(Quotation.rfq_id == rfq.id)) or 0)
+        invitations_count = int(db.scalar(select(func.count(Invitation.id)).where(Invitation.rfq_id == rfq.id)) or 0)
+        existing_job = db.scalar(
+            select(Outbox)
+            .where(Outbox.dedupe_key == f'rfq-reopen-match:{rfq.id}:{current_rev}')
+            .limit(1)
+        )
+        return {
+            'detail': contents(db, rfq),
+            'previous_status': 'cancelled' if rfq.reopen_reason else 'closed',
+            'new_status': rfq.status,
+            'quotations_preserved': quotations_count,
+            'invitations_preserved': invitations_count,
+            'matching_job_id': existing_job.id if existing_job else None,
+            'matching_job_status': existing_job.status if existing_job else None,
+        }
     if rfq.status not in REOPENABLE_STATUSES:
         raise HTTPException(409, {'code': 'rfq_not_reopenable', 'message': f'RFQ with status "{rfq.status}" cannot be reopened.'})
     if db.scalar(select(Quotation.id).where(Quotation.rfq_id == rfq.id, Quotation.status == 'awarded').limit(1)):
         raise HTTPException(409, {'code': 'rfq_awarded', 'message': 'An awarded RFQ cannot be reopened.'})
-    current_rev = int(rfq.revision or 0)
     if payload.expected_revision != current_rev:
         raise HTTPException(409, {
             'code': 'stale_revision',
@@ -257,7 +283,7 @@ def reopen_rfq(
     rfq.response_deadline = payload.new_deadline
     if rfq.published_at is None:
         rfq.published_at = now
-    if payload.public_display_authorized is not None:
+    if user.is_admin and payload.public_display_authorized is not None:
         rfq.public_display_authorized = payload.public_display_authorized
     rfq.reopened_at = now
     rfq.reopened_by_user_id = user.id
@@ -467,7 +493,7 @@ def admin_edit_rfq(
 
     for field in RFQ_FIELDS:
         setattr(rfq, field, getattr(payload.rfq, field))
-    if payload.public_display_authorized is not None:
+    if user.is_admin and payload.public_display_authorized is not None:
         rfq.public_display_authorized = payload.public_display_authorized
     rfq.revision = new_rev
     rfq.updated_at = now

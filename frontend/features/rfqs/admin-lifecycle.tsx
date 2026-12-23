@@ -19,11 +19,13 @@ function toLocalDateTimeInput(value: string | Date): string {
 export function ReopenRFQModal({
   rfqId,
   open,
+  isAdmin = true,
   onClose,
   onSuccess,
 }: {
   rfqId: string;
   open: boolean;
+  isAdmin?: boolean;
   onClose: () => void;
   onSuccess: () => void;
 }) {
@@ -70,7 +72,7 @@ export function ReopenRFQModal({
           reason: reason.trim() || null,
           rerun_matching: rerunMatching,
           notify_invited_suppliers: notifySuppliers,
-          public_display_authorized: publicVisible,
+          ...(isAdmin ? { public_display_authorized: publicVisible } : {}),
         }),
       });
       toast.success(
@@ -174,15 +176,17 @@ export function ReopenRFQModal({
                     <span>{t('Notify existing invited suppliers about the new deadline')}</span>
                   </label>
 
-                  <label style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                    <input
-                      type="checkbox"
-                      checked={publicVisible}
-                      disabled={busy}
-                      onChange={(e) => setPublicVisible(e.target.checked)}
-                    />
-                    <span>{t('Visible on public Open RFQs page')}</span>
-                  </label>
+                  {isAdmin && (
+                    <label style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                      <input
+                        type="checkbox"
+                        checked={publicVisible}
+                        disabled={busy}
+                        onChange={(e) => setPublicVisible(e.target.checked)}
+                      />
+                      <span>{t('Visible on public Open RFQs page')}</span>
+                    </label>
+                  )}
                 </>
               )}
 

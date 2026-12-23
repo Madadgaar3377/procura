@@ -12,12 +12,15 @@ Run separately from the API:
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import logging
+import os
 import threading
 import time
 from pathlib import Path
 
+os.environ.setdefault('PROCURA_DB_ROLE', 'worker')
+
 from app.config import get_settings
-from app.database import SessionLocal, get_pool_status
+from app.database import SessionLocal, get_connection_budget, get_pool_status
 from app.import_worker_lock import import_worker_lock
 from app.modules.imports.materials import process_queued_material_imports
 from app.modules.imports.router import process_queued_supplier_imports
@@ -36,8 +39,7 @@ def _pool_has_import_headroom() -> bool:
     status = get_pool_status()
     if 'pool_size' not in status:
         return True
-    settings = get_settings()
-    capacity = max(1, int(settings.db_pool_size) + int(settings.db_max_overflow))
+    capacity = max(1, int(get_connection_budget()['process_max_connections']))
     if capacity <= 2:
         return True
     checked_out = int(status.get('checked_out', 0))
@@ -104,7 +106,8 @@ def process_once(*, outbox_only: bool = False, lane: str = 'all', concurrency: i
     """
     success = True
     logger = logging.getLogger(__name__)
-    bounded_workers = max(1, min(int(concurrency or 1), 8))
+    max_pool = max(1, int(get_connection_budget()['process_max_connections']))
+    bounded_workers = max(1, min(int(concurrency or 1), max_pool, 8))
 
     if lane in OUTBOX_LANES:
         def process_lane(db, _lane=lane):

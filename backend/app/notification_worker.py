@@ -696,8 +696,10 @@ def process_batch(db,limit=None,now=None,event_ids=None,lane='all'):
                 if event.payload.get('channel')=='email' and (getattr(exc,'uncertain',False) or (event.delivery_status=='submitting' and not isinstance(exc,DeliveryError))):
                     event.status='uncertain';event.next_attempt_at=None
                 elif retryable and event.attempts<max_attempts:
+                    import random
                     base_delay = 5 if event.event == 'rfq.published' else 15
                     delay=min(900,base_delay*2**(event.attempts-1))
+                    delay=max(1,int(round(delay*random.uniform(0.85,1.15))))
                     if detail and detail.get('failure_class')=='rate_limited':
                         delay=max(delay,get_settings().smtp_failure_pause_seconds)
                     event.status='retry';event.next_attempt_at=now+timedelta(seconds=delay)

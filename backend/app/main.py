@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import re
+from threading import Lock
 import uuid
 from contextlib import asynccontextmanager, suppress
 from fastapi import FastAPI, Request, HTTPException
@@ -10,7 +11,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import OperationalError, TimeoutError as PoolTimeoutError, DBAPIError
 from app.config import get_settings
 from app.cors import with_cors
-from app.database import SessionLocal, engine
+from app.database import SessionLocal, engine, record_db_error, record_pool_timeout
 from app.rate_limit import enforce_rate_limit, ping_redis
 from app.modules.auth.router import router as auth
 from app.modules.auth.phone_change import router as phone_change
@@ -128,6 +129,15 @@ async def validation_error(request: Request, exc: RequestValidationError):
     return JSONResponse(status_code=422,content={'detail':errors})
 
 
+_HTTP_LOCK = Lock()
+_HTTP_METRICS = {'requests': 0, 'slow_requests': 0, 'status_429': 0, 'status_500': 0, 'status_502': 0, 'status_503': 0, 'status_504': 0}
+
+
+def http_metrics() -> dict:
+    with _HTTP_LOCK:
+        return dict(_HTTP_METRICS)
+
+
 @app.middleware('http')
 async def headers(request:Request,call_next):
     supplied=request.headers.get('X-Request-ID','')
@@ -178,24 +188,60 @@ async def headers(request:Request,call_next):
                 )
         response=await call_next(request)
     except HTTPException as exc:
-        response=JSONResponse(status_code=exc.status_code,content={'detail':exc.detail},headers=exc.headers)
-    except (OperationalError,PoolTimeoutError) as exc:
+        content: dict = {'detail': exc.detail}
+        if exc.status_code >= 500:
+            content['request_id'] = request_id
+        response=JSONResponse(status_code=exc.status_code,content=content,headers=exc.headers)
+    except PoolTimeoutError as exc:
+        record_pool_timeout()
         from app.database_diagnostics import classify, error_metadata
         safe=error_metadata(exc)
-        logger.warning('Database unavailable request_id=%s type=%s category=%s sqlstate=%s signals=%s',
-            request_id,type(exc).__name__,classify(exc)['category'],safe['sqlstate'],','.join(safe['error_signals']))
-        response=JSONResponse(status_code=503,content={'detail':'Database is busy or unavailable. Please try again shortly.'},headers={'Retry-After':'3'})
+        logger.warning('Database pool exhausted request_id=%s path=%s type=%s category=%s',
+            request_id,request.url.path,type(exc).__name__,classify(exc)['category'])
+        response=JSONResponse(
+            status_code=503,
+            content={'detail':'Database connection pool is busy. Please try again shortly.','code':'db_pool_exhausted','request_id':request_id},
+            headers={'Retry-After':'3'},
+        )
+    except OperationalError as exc:
+        record_db_error()
+        from app.database_diagnostics import classify, error_metadata
+        safe=error_metadata(exc)
+        logger.warning('Database unavailable request_id=%s path=%s type=%s category=%s sqlstate=%s signals=%s',
+            request_id,request.url.path,type(exc).__name__,classify(exc)['category'],safe['sqlstate'],','.join(safe['error_signals']))
+        response=JSONResponse(
+            status_code=503,
+            content={'detail':'Database is temporarily unavailable. Please try again shortly.','code':'db_unavailable','request_id':request_id},
+            headers={'Retry-After':'3'},
+        )
     except DBAPIError as exc:
-        if getattr(exc.orig,'sqlstate',None) in {'55P03','57014'}:
-            response=JSONResponse(status_code=503,content={'detail':'Database lock or query timed out. Please try again shortly.'},headers={'Retry-After':'3'})
+        record_db_error()
+        sqlstate=getattr(exc.orig,'sqlstate',None)
+        if sqlstate in {'55P03','57014'}:
+            logger.warning('Database lock/query timeout request_id=%s path=%s sqlstate=%s',request_id,request.url.path,sqlstate)
+            response=JSONResponse(
+                status_code=503,
+                content={'detail':'Database lock or query timed out. Please try again shortly.','code':'db_timeout','request_id':request_id},
+                headers={'Retry-After':'3'},
+            )
         else:
-            logging.warning('Database request failed request_id=%s type=%s',request_id,type(exc).__name__)
-            response=JSONResponse(status_code=500,content={'detail':'The database could not complete this request'})
+            logger.warning('Database request failed request_id=%s path=%s type=%s sqlstate=%s',request_id,request.url.path,type(exc).__name__,sqlstate)
+            response=JSONResponse(status_code=500,content={'detail':'The database could not complete this request','code':'db_error','request_id':request_id})
     except Exception as exc:
         # Driver exceptions may include SQL parameters, secrets or connection URLs.
-        logger.error('Unhandled API error request_id=%s type=%s',request_id,type(exc).__name__)
-        response=JSONResponse(status_code=500,content={'detail':'Internal server error'})
-    response.headers['Server-Timing']=f'backend;dur={(perf_counter()-started)*1000:.1f}'
+        logger.error('Unhandled API error request_id=%s path=%s type=%s',request_id,request.url.path,type(exc).__name__)
+        response=JSONResponse(status_code=500,content={'detail':'Internal server error','code':'internal_error','request_id':request_id})
+    elapsed_ms=(perf_counter()-started)*1000
+    with _HTTP_LOCK:
+        _HTTP_METRICS['requests']+=1
+        if elapsed_ms>=2000:
+            _HTTP_METRICS['slow_requests']+=1
+        if response.status_code in {429,500,502,503,504}:
+            _HTTP_METRICS[f'status_{response.status_code}']+=1
+    if elapsed_ms>=2000 or response.status_code in {429,500,502,503,504}:
+        logger.warning('api_request_alert request_id=%s method=%s path=%s status=%s duration_ms=%.1f',
+            request_id,request.method,request.url.path,response.status_code,elapsed_ms)
+    response.headers['Server-Timing']=f'backend;dur={elapsed_ms:.1f}'
     response.headers['X-Request-ID']=request_id
     response.headers['X-Content-Type-Options']='nosniff'
     response.headers['X-Frame-Options']='DENY'
