@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session, aliased
 from app.database import get_db
 from app.models import Capability, Category, Material, Organization, SupplierProduct
 from app.modules.capabilities.public_details import published_details
+from app.modules.organizations.supplier_counts import eligible_capability_filters
 from app.response_contracts import PublicSupplier, PublicSupplierPage, PublicSupplierProductPage
 from app.response_cache import cached_get
 
@@ -104,9 +105,7 @@ def public_profiles(db: Session, organizations, include_categories=False):
         rows=db.execute(select(Capability.org_id,Category.name_en,Category.name_ar,
             main.name_en,main.name_ar,Category.parent_id).join(Category,Category.id==Capability.category_id)
             .outerjoin(main,main.id==Category.parent_id).where(Capability.org_id.in_(ids),
-                Capability.confirmed.is_(True),Capability.accepts_rfqs.is_(True),
-                Capability.eligibility_status=='enabled',Category.active.is_(True),
-                or_(Category.parent_id.is_(None),main.active.is_(True)))).all()
+                *eligible_capability_filters(Category, main))).all()
         for org_id,name,name_ar,parent,parent_ar,parent_id in rows:
             labels[org_id].add((parent if parent_id else name,(parent_ar or parent) if parent_id else (name_ar or name)))
     return [{'id':org.id,'name':org.name,'city':org.city,'verified':True,
@@ -126,9 +125,7 @@ def discover(db:Annotated[Session,Depends(get_db)],category_id:str|None=None,cit
     parent=aliased(Category)
     capability=select(Capability.org_id).join(Category,Category.id==Capability.category_id).outerjoin(
         parent,parent.id==Category.parent_id).where(
-        Capability.confirmed.is_(True),Capability.accepts_rfqs.is_(True),
-        Capability.eligibility_status=='enabled',Category.active.is_(True),
-        or_(Category.parent_id.is_(None),parent.active.is_(True)))
+        *eligible_capability_filters(Category, parent))
     if main_category_id:
         capability=capability.where(or_(and_(Category.id==main_category_id,Category.parent_id.is_(None)),Category.parent_id==main_category_id))
     if subcategory_id:

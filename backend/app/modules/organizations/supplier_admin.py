@@ -37,6 +37,7 @@ from app.models import (
 )
 from app.security import admin_user, audit
 from app.modules.organizations.public_profile import PublicationPreferences, consent_available
+from app.modules.organizations.supplier_counts import supplier_catalog_counts
 
 router = APIRouter(prefix='/admin/suppliers')
 
@@ -343,7 +344,9 @@ def build_catalog(db: Session, org: Organization) -> dict:
             'trade_contacts': trade_contacts}
 
 
-def catalog_summary(catalog: dict) -> dict:
+def catalog_summary(catalog: dict, db: Session | None = None, org_id: str | None = None) -> dict:
+    if db is not None and org_id is not None:
+        return supplier_catalog_counts(db, org_id)
     products = catalog['products']
     groups = catalog['groups']
     disciplines = {p['discipline'] or 'Unassigned' for p in products} | {g['discipline'] or 'Unassigned' for g in groups}
@@ -357,7 +360,7 @@ def catalog_summary(catalog: dict) -> dict:
             'products': len(products), 'brands': len(brands), 'capability_groups': len(groups),
             'approved_products': status.get('approved', 0), 'pending_products': status.get('pending', 0),
             'approved_groups': sum(g['status'] == 'approved' for g in groups),
-            'pending_groups': sum(g['status'] == 'pending' for g in groups)}
+            'pending_groups': sum(g['status'] == 'pending' or 'pending' in g.get('statuses', ()) for g in groups)}
 
 
 def capability_tree(catalog: dict) -> list[dict]:
@@ -375,12 +378,15 @@ def capability_tree(catalog: dict) -> list[dict]:
         leaf = node(group['discipline'], group['main_category'], group['subcategory'])
         leaf.update(category_id=group['category_id'], capability_ids=group['capability_ids'], cities=group['cities'],
                     brands=list(group['brands']), contacts=group['contacts'], status=group['status'],
+                    has_pending=('pending' in group.get('statuses', ())) or group['status'] == 'pending',
                     trade_keywords=group['trade_keywords'], material_ids=group['material_ids'],
                     category_active=group['category_active'])
     for product in catalog['products']:
         leaf = node(product['discipline'], product['main_category'], product['subcategory'])
         leaf['product_count'] += 1
         leaf['statuses'][product['status']] += 1
+        if product['status'] == 'pending':
+            leaf['has_pending'] = True
         if len(leaf['sample_products']) < 6:
             leaf['sample_products'].append(product['description'])
         for brand in product['brands']:
@@ -399,7 +405,7 @@ def capability_tree(catalog: dict) -> list[dict]:
                 sub.pop('statuses')
             mains.append({'name': m['name'], 'subcategories': subs, 'subcategory_count': sum(1 for s in subs if s['name']),
                           'product_count': sum(s['product_count'] for s in subs),
-                          'pending': sum(s['status'] == 'pending' for s in subs)})
+                          'pending': sum(1 for s in subs if s.get('has_pending') or s['status'] == 'pending')})
         out.append({'name': d['name'], 'main_categories': mains, 'main_category_count': len(mains),
                     'subcategory_count': sum(m['subcategory_count'] for m in mains),
                     'product_count': sum(m['product_count'] for m in mains)})
@@ -452,7 +458,7 @@ def detail_extensions(db: Session, org: Organization) -> dict:
             'source_locations': sorted({city for trade in catalog['trades'] for city in split_cities(trade.raw_location)}),
             'legacy_joined_city_rows': legacy_joined,
         },
-        'summary': catalog_summary(catalog),
+        'summary': catalog_summary(catalog, db, org.id),
         'source_products': [{'id': trade.id, 'path': trade.raw_type, 'raw_trade': trade.raw_trade,
                              'raw_products': trade.raw_products, 'raw_brands': trade.raw_brands,
                              'location': trade.raw_location, 'mapping_status': trade.mapping_status,
@@ -491,7 +497,7 @@ def admin_save_public_profile(org_id: str, payload: PublicationPreferences,
 def supplier_capability_tree(org_id: str, admin: User = Depends(admin_user), db: Session = Depends(get_db)):
     org = supplier_or_404(db, org_id)
     catalog = build_catalog(db, org)
-    return {'summary': catalog_summary(catalog), 'disciplines': capability_tree(catalog)}
+    return {'summary': catalog_summary(catalog, db, org.id), 'disciplines': capability_tree(catalog)}
 
 
 @router.get('/{org_id}/products')

@@ -25,7 +25,14 @@ type ContactRow = {
   source_responsibilities?: {id: string; material: string; brands?: string; category: string; mapping_status: string}[];
 };
 type SourceProduct = {id: string; path: string; raw_trade: string; raw_products: string; raw_brands: string; location: string; mapping_status: string; contact_ids: string[]};
-type Summary = {disciplines: number; main_categories: number; subcategories: number; products: number; brands: number; approved_products: number; pending_products: number; approved_groups: number; pending_groups: number; capability_groups: number};
+type Summary = {
+  disciplines: number; main_categories: number; subcategories: number; products: number; brands: number;
+  contacts?: number; confirmed_brands?: number;
+  approved_products: number; pending_products: number; inactive_products?: number;
+  approved_groups: number; pending_groups: number; inactive_groups?: number; capability_groups: number;
+  pending_disciplines?: number; pending_main_categories?: number; pending_subcategories?: number;
+  inactive_main_categories?: number; inactive_subcategories?: number; pending_trades?: number;
+};
 export type SupplierDetail = {
   company: Record<string, string | null | undefined>;
   status: {profile_status: string; verification_status: string; source: string; last_updated_at?: string};
@@ -337,8 +344,19 @@ function OverviewTab({supplierId, data, editing, drafts, setDrafts, missing, onR
 
   return <>
     {summary && <div className="sd-stats" aria-label={t('Capability summary')}>
-      {([['Disciplines', summary.disciplines], ['Main categories', summary.main_categories], ['Subcategories', summary.subcategories], ['Products', summary.products], ['Brands', summary.brands], ['Contacts', data.contacts.length]] as [string, number][]).map(([label, count]) =>
-        <div key={label}><strong>{count}</strong><span>{t(label)}</span></div>)}
+      {([
+        ['Disciplines', summary.disciplines, summary.pending_disciplines ? `+${summary.pending_disciplines} ${t('pending')}` : undefined, t('Published disciplines eligible for public discovery and RFQ matching')],
+        ['Main categories', summary.main_categories, summary.pending_main_categories ? `+${summary.pending_main_categories} ${t('pending')}` : undefined, t('Published main categories eligible for public discovery')],
+        ['Subcategories', summary.subcategories, summary.pending_subcategories ? `+${summary.pending_subcategories} ${t('pending')}` : undefined, t('Published subcategories eligible for public discovery')],
+        ['Products', summary.products, [summary.pending_products ? `${summary.pending_products} ${t('pending')}` : '', summary.inactive_products ? `${summary.inactive_products} ${t('inactive')}` : ''].filter(Boolean).join(' · ') || undefined, t('Active supplier-owned product records in approved categories')],
+        ['Brands', summary.brands, undefined, t('Distinct active brand partner records linked to this supplier')],
+        ['Contacts', summary.contacts ?? data.contacts.length, undefined, t('Active non-deleted supplier contacts')],
+      ] as [string, number, string | undefined, string][]).map(([label, count, sub, tip]) =>
+        <div key={label} title={tip}>
+          <strong>{count}</strong>
+          <span>{t(label)}</span>
+          {sub && <small className="sd-muted" style={{display: 'block', fontSize: '0.72rem'}}>{sub}</small>}
+        </div>)}
     </div>}
     <Section title={t('Company logo')}>
       <FileUpload
@@ -413,7 +431,13 @@ function CapabilitiesTab({supplierId, base, tree, editing, drafts, setDrafts, ca
       <Button type="button" variant="outline" onClick={onInspect}>{t('Inspect capability')}</Button>
       <Button type="button" variant={picking ? 'default' : 'outline'} aria-expanded={picking} onClick={() => setPicking(v => !v)}><IconPlus size={16}/>{t('Select categories')}</Button>
     </div>
-    {data && <p className="sd-muted">{data.summary.disciplines} {t('disciplines')} · {data.summary.main_categories} {t('main categories')} · {data.summary.subcategories} {t('subcategories')} · {data.summary.products} {t('products')} · <Badge tone="success">{data.summary.approved_groups} {t('approved')}</Badge> <Badge tone="warning">{data.summary.pending_groups} {t('pending')}</Badge></p>}
+    {data && <p className="sd-muted">
+      {data.summary.disciplines} {t('disciplines')} · {data.summary.main_categories} {t('main categories')} · {data.summary.subcategories} {t('subcategories')} · {data.summary.products} {t('products')} ·{' '}
+      <Badge tone="success">{data.summary.approved_groups} {t('approved')}</Badge>{' '}
+      <Badge tone="warning">{data.summary.pending_groups} {t('pending')}</Badge>
+      {(data.summary.inactive_groups ?? 0) > 0 && <> <Badge tone="neutral">{data.summary.inactive_groups} {t('inactive')}</Badge></>}
+      {(data.summary.pending_main_categories ?? 0) > 0 && <> · <span>+{data.summary.pending_main_categories} {t('pending main categories')}</span></>}
+    </p>}
     {picking && <div className="sc-panel"><CategoryPicker supplierId={supplierId} onSaved={() => { tree.reload(); window.dispatchEvent(new Event('procura:data-changed')); }}/></div>}
     <State loading={tree.loading && !data} error={tree.error} retry={tree.reload} empty={Boolean(data && !data.disciplines.length)}/>
     {data?.disciplines.map(discipline => {
