@@ -17,7 +17,8 @@ const element=(node:ReactNode):node is ReactElement<NodeProps>=>isValidElement<N
 const hasClass=(node:ReactNode,classes:RegExp)=>element(node)&&classes.test(node.props.className||'');
 const isHeading=(node:ReactNode)=>element(node)&&node.type==='h2';
 const hasClose=(nodes:ReactNode):boolean=>Children.toArray(nodes).some(node=>element(node)&&((node.type==='button'||node.type===Button)&&/^(close|cancel|close preview|إغلاق|إلغاء)/i.test(Children.toArray(node.props.children).filter(child=>typeof child==='string').join('').trim())||hasClose(node.props.children)));
-let bodyLocks=0,previousOverflow='';
+const lockedDialogs=new Set<HTMLDialogElement>();
+let previousOverflow='';
 function labelHeading(nodes:ReactNode,id:string):ReactNode{return Children.map(nodes,node=>!element(node)?node:cloneElement(node,{...(node.type==='h2'&&!node.props.id?{id}:{}),...(node.props.children?{children:labelHeading(node.props.children,id)}:{})}));}
 function bindForm(nodes:ReactNode,form:string):ReactNode{return Children.map(nodes,node=>{
  if(!element(node))return node;
@@ -69,20 +70,30 @@ type Props=Omit<ComponentPropsWithoutRef<'dialog'>,'open'|'title'> & {
  size?:'sm'|'md'|'lg'|'xl';normalize?:boolean;
 };
 export const AdminModal=forwardRef<HTMLDialogElement,Props>(function AdminModal({open,busy=false,preventDismiss=false,onRequestClose,size,normalize=true,children,className='',onCancel,onClose,onClick,...props},forwarded){
- const {arabic}=useLocale(),id=useId();const ref=useRef<HTMLDialogElement|null>(null),closing=useRef<Animation|null>(null);
+ const {arabic}=useLocale(),id=useId();const ref=useRef<HTMLDialogElement|null>(null);
  const callbacks=useRef({onRequestClose,onClose});callbacks.current={onRequestClose,onClose};
- useEffect(()=>{const node=ref.current;if(!node)return;if(open===true&&!node.open){closing.current?.cancel();closing.current=null;node.showModal();}else if(open===false&&node.open){node.close();closing.current?.cancel();closing.current=null;}},[open]);
+ useEffect(()=>{const node=ref.current;if(!node)return;if(open===true&&!node.open)node.showModal();else if(open===false&&node.open)node.close();},[open]);
  // Native dialog focus can fall back to body when the focused control is
  // removed/disabled by an upload update. Never take focus from a nested dialog.
  useEffect(()=>{const node=ref.current;if(node?.open&&Array.from(document.querySelectorAll('dialog[open]')).at(-1)===node&&!node.contains(document.activeElement)){
   const control=node.querySelector<HTMLElement>('.admin-modal-close:not(:disabled), button:not(:disabled), input:not(:disabled):not([type=hidden]), select:not(:disabled), textarea:not(:disabled)');(control||node).focus({preventScroll:true});
  }});
- useEffect(()=>()=>closing.current?.cancel(),[]);
- useEffect(()=>{if(!open)return;if(bodyLocks++===0){previousOverflow=document.body.style.overflow;document.body.style.overflow='hidden';}return()=>{if(--bodyLocks===0)document.body.style.overflow=previousOverflow;};},[open]);
- const requestClose=()=>{if(busy||closing.current)return;const node=ref.current;const finish=()=>{if(callbacks.current.onRequestClose)callbacks.current.onRequestClose();else node?.close();};
-  if(!node?.open||!node.animate||window.matchMedia('(prefers-reduced-motion: reduce)').matches){finish();return;}
-  const animation=node.animate([{opacity:1,translate:'0 0'},{opacity:0,translate:'0 8px'}],{duration:160,easing:'ease-out',fill:'forwards'});closing.current=animation;animation.onfinish=()=>{finish();};
- };
+ useEffect(()=>{
+  if(!open)return;
+  const node=ref.current;
+  if(!node)return;
+  if(!lockedDialogs.size){previousOverflow=document.body.style.overflow;document.body.style.overflow='hidden';}
+  lockedDialogs.add(node);
+  return()=>{
+   lockedDialogs.delete(node);
+   if(!lockedDialogs.size)document.body.style.overflow=previousOverflow;
+  };
+ },[open]);
+ useEffect(()=>()=>{ref.current?.close();},[]);
+ // Close synchronously. Delaying the controlled state change behind a Web
+ // Animations callback can leave the native dialog backdrop modal after the
+ // React dialog has visually disappeared.
+ const requestClose=()=>{if(busy)return;if(callbacks.current.onRequestClose)callbacks.current.onRequestClose();else ref.current?.close();};
  const inferredSize=size||(className.includes('supplier-detail')?'xl':/plan-dialog|import-report|import-upload/.test(className)?'lg':'md');
  return <dialog {...props} ref={node=>{ref.current=node;if(typeof forwarded==='function')forwarded(node);else if(forwarded)forwarded.current=node;}}
   className={`admin-modal admin-modal-${inferredSize} ${className}`} tabIndex={props.tabIndex??-1} dir={props.dir||(arabic?'rtl':'ltr')} aria-modal="true" aria-labelledby={props['aria-labelledby']||id}
