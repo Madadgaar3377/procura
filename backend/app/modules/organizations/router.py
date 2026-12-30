@@ -8,12 +8,15 @@ from sqlalchemy.orm import Session
 from sqlalchemy import select, or_, func, literal, delete, update as sa_update
 from sqlalchemy.exc import IntegrityError
 from app.database import get_db
-from app.models import (Organization, User, Member, Verification, CompanyClaim, Outbox, Notification,
+from app.models import (Organization, User, Member, AccountPreference, RefreshSession, PhoneOTP, EmailOTP,
+    RFQMatch, RFQItemMatch, Invitation, Quotation, QuoteLine, QuotationRevision, ImportBatch,
+    FavoriteSupplier, SupplierPortalSession, DocumentExtraction, DocumentVerification,
+    Organization, Verification, CompanyClaim, Outbox, Notification,
     Contact, ContactChannel, ContactImportSource, ContactCapability, ContactSupplierTrade, StoredFile,
     Capability, Category, Material, ImportedSupplierTrade, AuditEvent, SupplierProduct,
     SupplierBrandPartner, SupplierBrandCategory, SupplierAccessToken, OrganizationLocation,
     SupplierProfileDetails, PublicProfileConsent, PriceBookItem, Subscription, Promotion,
-    Invitation, Quotation, utcnow)
+    utcnow)
 from app.modules.auth.router import norm_phone, norm_email
 from app.identity import normalize_phone as normalize_business_phone
 from app.security import current_user,admin_user,org_member,audit
@@ -94,12 +97,30 @@ def _organization_deletion_counts(db, org_id: str) -> dict:
         'files': count(StoredFile, StoredFile.organization_id == org_id, StoredFile.deleted_at.is_(None)),
         'rfqs': count(Invitation, Invitation.supplier_org_id == org_id) if 'Invitation' in globals() else 0,
         'quotations': count(Quotation, Quotation.supplier_org_id == org_id) if 'Quotation' in globals() else 0,
+        'rfq_matches': count(RFQMatch, RFQMatch.supplier_org_id == org_id),
+        'rfq_item_matches': count(RFQItemMatch, RFQItemMatch.supplier_org_id == org_id),
+        'favorites': count(FavoriteSupplier, FavoriteSupplier.supplier_org_id == org_id),
+        'portal_sessions': count(SupplierPortalSession, SupplierPortalSession.supplier_org_id == org_id),
+        'supplier_only_users': count(User, User.id.in_(select(Member.user_id).where(Member.organization_id == org_id))),
     }
 
-def _eligible_organization_files(db, org_id: str) -> list[StoredFile]:
-    """Files owned by the supplier itself; procurement history files are retained."""
+def _supplier_only_user_ids(db, org_id: str) -> list[str]:
+    """Users whose only organization membership is the supplier being deleted."""
+    member_user_ids = list(db.scalars(select(Member.user_id).where(Member.organization_id == org_id)).all())
+    if not member_user_ids:
+        return []
+    shared = set(db.scalars(select(Member.user_id).where(
+        Member.user_id.in_(member_user_ids), Member.organization_id != org_id,
+    )).all())
+    return [user_id for user_id in member_user_ids if user_id not in shared]
+
+def _eligible_supplier_files(db, org_id: str, user_ids: list[str]) -> list[StoredFile]:
+    """Files owned exclusively by the supplier; procurement files are retained."""
+    owner_scope = [StoredFile.organization_id == org_id]
+    if user_ids:
+        owner_scope.append(StoredFile.owner_user_id.in_(user_ids))
     return db.scalars(select(StoredFile).where(
-        StoredFile.organization_id == org_id,
+        or_(*owner_scope),
         StoredFile.status == 'available',
         StoredFile.deleted_at.is_(None),
         StoredFile.entity_type.not_in({'rfq', 'rfq_revision', 'quotation', 'purchase_order'}),
@@ -110,7 +131,8 @@ def organization_deletion_preview(org_id: str, admin: User = Depends(admin_user)
     org = db.get(Organization, org_id)
     if not org: raise HTTPException(404, 'Organization not found')
     counts = _organization_deletion_counts(db, org_id)
-    owned_files = _eligible_organization_files(db, org_id)
+    member_user_ids = list(db.scalars(select(Member.user_id).where(Member.organization_id == org_id)).all())
+    owned_files = _eligible_supplier_files(db, org_id, member_user_ids)
     retained = ['audit events']
     if counts['rfqs'] or counts['quotations']:
         retained += ['RFQ invitations', 'quotations and procurement history']
@@ -141,7 +163,8 @@ def permanently_delete_organization(org_id: str, payload: OrganizationDeletionRe
             raise HTTPException(422, 'Type the exact organization name to permanently delete it')
 
         counts = _organization_deletion_counts(db, org_id)
-        owned_files = _eligible_organization_files(db, org_id)
+        supplier_only_user_ids = _supplier_only_user_ids(db, org_id)
+        owned_files = _eligible_supplier_files(db, org_id, supplier_only_user_ids)
         stage = 'delete_exclusive_tenant_data'
 
         # These rows belong only to the supplier.  ContactSupplierTrade has no
@@ -156,8 +179,63 @@ def permanently_delete_organization(org_id: str, payload: OrganizationDeletionRe
         db.execute(delete(ContactCapability).where(ContactCapability.contact_id.in_(contact_ids)))
         db.execute(delete(SupplierBrandCategory).where(SupplierBrandCategory.partner_id.in_(
             select(SupplierBrandPartner.id).where(SupplierBrandPartner.org_id == org_id))))
+        db.execute(delete(FavoriteSupplier).where(or_(
+            FavoriteSupplier.supplier_org_id == org_id,
+            FavoriteSupplier.buyer_org_id == org_id,
+        )))
+        db.execute(delete(RFQMatch).where(RFQMatch.supplier_org_id == org_id))
+        db.execute(delete(RFQItemMatch).where(RFQItemMatch.supplier_org_id == org_id))
+
+        # Retain submitted procurement history, but remove draft/pending
+        # supplier participation. This keeps buyer RFQs and other suppliers'
+        # participation untouched while preventing new supplier access.
+        supplier_invitations = list(db.scalars(select(Invitation).where(
+            Invitation.supplier_org_id == org_id,
+        )).all())
+        invitation_ids = [inv.id for inv in supplier_invitations]
+        retained_invitation_ids = set(db.scalars(select(Quotation.invitation_id).where(
+            Quotation.supplier_org_id == org_id,
+            Quotation.status != 'draft',
+        )).all()) if invitation_ids else set()
+        removable_invitation_ids = [inv.id for inv in supplier_invitations if inv.id not in retained_invitation_ids]
+        removable_quote_ids = list(db.scalars(select(Quotation.id).where(
+            Quotation.supplier_org_id == org_id,
+            Quotation.status == 'draft',
+        )).all())
+        if removable_quote_ids:
+            db.execute(delete(QuoteLine).where(QuoteLine.quotation_id.in_(removable_quote_ids)))
+            db.execute(delete(QuotationRevision).where(QuotationRevision.quotation_id.in_(removable_quote_ids)))
+            db.execute(delete(Quotation).where(Quotation.id.in_(removable_quote_ids)))
+        if removable_invitation_ids:
+            db.execute(delete(SupplierPortalSession).where(SupplierPortalSession.invitation_id.in_(removable_invitation_ids)))
+            db.execute(delete(SupplierAccessToken).where(SupplierAccessToken.invitation_id.in_(removable_invitation_ids)))
+            db.execute(delete(Invitation).where(Invitation.id.in_(removable_invitation_ids)))
+        if retained_invitation_ids:
+            db.execute(sa_update(Invitation).where(Invitation.id.in_(retained_invitation_ids)).values(
+                status='cancelled', cancellation_reason='supplier_permanently_deleted'))
+        supplier_outbox_ids = list(db.scalars(select(Outbox.id).where(
+            or_(
+                Outbox.payload['supplier_org_id'].as_string() == org_id,
+                Outbox.payload['org_id'].as_string() == org_id,
+                Outbox.payload['context']['org_id'].as_string() == org_id,
+                Outbox.payload['invitation_id'].as_string().in_(invitation_ids),
+            ),
+        )).all()) if invitation_ids else []
+        if supplier_outbox_ids:
+            db.execute(delete(Notification).where(Notification.delivery_outbox_id.in_(supplier_outbox_ids)))
+        if invitation_ids:
+            db.execute(sa_update(Outbox).where(
+                Outbox.status.in_({'pending', 'retry'}),
+                or_(
+                    Outbox.payload['supplier_org_id'].as_string() == org_id,
+                    Outbox.payload['org_id'].as_string() == org_id,
+                    Outbox.payload['context']['org_id'].as_string() == org_id,
+                    Outbox.payload['invitation_id'].as_string().in_(invitation_ids),
+                ),
+            ).values(status='cancelled', last_error='supplier_permanently_deleted'))
+        db.execute(delete(SupplierPortalSession).where(SupplierPortalSession.supplier_org_id == org_id))
+        db.execute(delete(SupplierAccessToken).where(SupplierAccessToken.supplier_org_id == org_id))
         for model, column in (
-            (SupplierAccessToken, SupplierAccessToken.supplier_org_id),
             (SupplierBrandPartner, SupplierBrandPartner.org_id),
             (ContactChannel, ContactChannel.org_id),
             (ContactImportSource, ContactImportSource.org_id),
@@ -171,9 +249,45 @@ def permanently_delete_organization(org_id: str, payload: OrganizationDeletionRe
             (PriceBookItem, PriceBookItem.org_id),
             (Subscription, Subscription.org_id),
             (Promotion, Promotion.org_id),
+            (DocumentExtraction, DocumentExtraction.org_id),
             (Member, Member.organization_id),
         ):
             db.execute(delete(model).where(column == org_id))
+        db.execute(delete(CompanyClaim).where(CompanyClaim.org_id == org_id))
+        db.execute(delete(Verification).where(Verification.org_id == org_id))
+        db.execute(sa_update(DocumentVerification).where(
+            DocumentVerification.issuer_org_id == org_id,
+        ).values(issuer_org_id=None))
+        db.execute(sa_update(User).where(User.last_org_id == org_id).values(last_org_id=None))
+        if supplier_only_user_ids:
+            # Remove only credentials and notifications belonging exclusively to
+            # this supplier. Shared users keep their accounts and other memberships.
+            db.execute(delete(AccountPreference).where(AccountPreference.user_id.in_(supplier_only_user_ids)))
+            db.execute(delete(RefreshSession).where(RefreshSession.user_id.in_(supplier_only_user_ids)))
+            db.execute(delete(PhoneOTP).where(PhoneOTP.user_id.in_(supplier_only_user_ids)))
+            db.execute(delete(EmailOTP).where(EmailOTP.user_id.in_(supplier_only_user_ids)))
+            db.execute(delete(Notification).where(Notification.recipient_user_id.in_(supplier_only_user_ids)))
+            db.execute(sa_update(StoredFile).where(
+                StoredFile.owner_user_id.in_(supplier_only_user_ids),
+                StoredFile.organization_id.is_(None),
+                StoredFile.deleted_at.is_(None),
+            ).values(deleted_at=utcnow(), status='deleted'))
+            # Keep historical audit/verification rows valid while removing the
+            # account itself. Non-null import ownership is transferred to admin.
+            db.execute(sa_update(CompanyClaim).where(CompanyClaim.claimant_id.in_(supplier_only_user_ids)).values(claimant_id=None))
+            db.execute(sa_update(CompanyClaim).where(CompanyClaim.reviewer_id.in_(supplier_only_user_ids)).values(reviewer_id=None))
+            db.execute(sa_update(Verification).where(Verification.reviewer_id.in_(supplier_only_user_ids)).values(reviewer_id=None))
+            db.execute(sa_update(AuditEvent).where(AuditEvent.actor_user_id.in_(supplier_only_user_ids)).values(actor_user_id=None))
+            db.execute(sa_update(ImportBatch).where(
+                ImportBatch.initiated_by.in_(supplier_only_user_ids),
+            ).values(initiated_by=admin.id))
+            db.execute(sa_update(StoredFile).where(
+                or_(
+                    StoredFile.owner_user_id.in_(supplier_only_user_ids),
+                    StoredFile.uploaded_by_user_id.in_(supplier_only_user_ids),
+                ),
+            ).values(owner_user_id=None, uploaded_by_user_id=None))
+            db.execute(delete(User).where(User.id.in_(supplier_only_user_ids), User.is_admin.is_(False)))
         db.execute(sa_update(StoredFile).where(
             StoredFile.id.in_([stored.id for stored in owned_files]),
         ).values(deleted_at=utcnow(), status='deleted'))
@@ -191,6 +305,14 @@ def permanently_delete_organization(org_id: str, payload: OrganizationDeletionRe
               removed=['exclusive memberships', 'contacts', 'capabilities', 'products', 'branches', 'file metadata'])
         stage = 'commit_database'
         db.commit()
+        try:
+            from app import catalog_cache
+            catalog_cache.invalidate()
+        except Exception as exc:
+            # The database is authoritative; cache invalidation can be retried
+            # without replaying deletion.
+            logger.warning('organization_permanent_delete_cache_invalidation_failed request_id=%s organization_id=%s exception=%s',
+                           request_id, org_id, type(exc).__name__)
     except HTTPException:
         db.rollback()
         raise
