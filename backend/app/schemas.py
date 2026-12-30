@@ -213,6 +213,10 @@ class AdminSupplierCreate(Model):
     designation: str|None=Field(default=None,max_length=100)
     # Admin wizard: save as a draft (excluded from RFQ matching) and finish later.
     draft: bool=False
+    # Explicit legal-entity override.  It is never accepted without a reason
+    # and a unique legal identifier; it is audited by the organization router.
+    separate_legal_entity: bool=False
+    override_reason: str|None=Field(default=None,max_length=500)
 
 class OrgUpdate(BusinessProfile):
     model_config = ConfigDict(from_attributes=True,extra='forbid')

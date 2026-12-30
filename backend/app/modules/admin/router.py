@@ -7,7 +7,7 @@ from app.response_contracts import AuditOut, UserOut
 from sqlalchemy.orm import Session
 from sqlalchemy import select,func,update,delete
 from app.database import get_db
-from app.models import User,Organization,RFQ,Quotation,Invitation,Capability,ImportBatch,AuditEvent,RefreshSession,Member,Notification,CompanyClaim,Verification,MaterialRevision,ContactInquiry,PhoneOTP,EmailOTP,Outbox
+from app.models import User,Organization,RFQ,Quotation,Invitation,Capability,ImportBatch,AuditEvent,RefreshSession,Member,Notification,CompanyClaim,Verification,MaterialRevision,ContactInquiry,PhoneOTP,EmailOTP,Outbox,AccountPreference,StoredFile
 from app.security import admin_user,audit,password_hash
 from app.serializers import record
 
@@ -226,12 +226,19 @@ def delete_user(user_id:str,admin:User=Depends(admin_user),db:Session=Depends(ge
     user=db.scalar(select(User).where(User.id==user_id).with_for_update())
     if not user:raise HTTPException(404,'User not found')
     if user.id==admin.id:raise HTTPException(409,'You cannot delete your own administrator account')
+    owned_memberships=db.scalars(select(Member).where(Member.user_id==user.id)).all()
+    for membership in owned_memberships:
+        if membership.role in {'owner','admin'} and db.scalar(select(func.count()).select_from(Member).where(Member.organization_id==membership.organization_id)) <= 1:
+            raise HTTPException(409,'Reassign the organization administrator before deleting this user')
+    owned_files=db.scalars(select(StoredFile).where(StoredFile.owner_user_id==user.id,StoredFile.organization_id.is_(None),StoredFile.deleted_at.is_(None))).all()
     # Keep shared company and procurement records independent of account deletion.
     for model,field in ((CompanyClaim,CompanyClaim.reviewer_id),(Verification,Verification.reviewer_id),(MaterialRevision,MaterialRevision.actor_user_id),(ContactInquiry,ContactInquiry.handled_by),(AuditEvent,AuditEvent.actor_user_id)):
         db.execute(update(model).where(field==user.id).values({field.key:None}))
     db.execute(update(ImportBatch).where(ImportBatch.initiated_by==user.id).values(initiated_by=admin.id))
     for model,field in ((RefreshSession,RefreshSession.user_id),(Member,Member.user_id),(Notification,Notification.recipient_user_id),(CompanyClaim,CompanyClaim.claimant_id)):
         db.execute(delete(model).where(field==user.id))
+    db.execute(delete(AccountPreference).where(AccountPreference.user_id==user.id))
+    db.execute(update(StoredFile).where(StoredFile.owner_user_id==user.id,StoredFile.organization_id.is_(None),StoredFile.deleted_at.is_(None)).values(deleted_at=datetime.now(UTC),status='deleted'))
     db.execute(delete(PhoneOTP).where(PhoneOTP.phone==user.phone))
     db.execute(delete(EmailOTP).where(EmailOTP.email.in_([value for value in (user.phone,user.email) if value])))
     delivery_ids=select(Outbox.id).where(Outbox.payload['user_id'].as_string()==user.id)
@@ -243,6 +250,10 @@ def delete_user(user_id:str,admin:User=Depends(admin_user),db:Session=Depends(ge
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(409,'This user has a linked record that could not be removed; no changes were saved') from exc
+    from app.storage import delete_object
+    for stored in owned_files:
+        try: delete_object(stored.bucket_type,stored.object_key)
+        except Exception: pass
     return {'deleted':True}
 
 

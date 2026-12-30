@@ -5,16 +5,17 @@ import os, uuid
 from types import SimpleNamespace
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File, Query
 from sqlalchemy.orm import Session
-from sqlalchemy import select, or_, func, literal
+from sqlalchemy import select, or_, func, literal, delete, update
 from sqlalchemy.exc import IntegrityError
 from app.database import get_db
-from app.models import Organization,User,Member,Verification,CompanyClaim,Outbox,Notification,Contact,ContactChannel,ContactImportSource,ContactCapability,ContactSupplierTrade,StoredFile,Capability,Category,Material,ImportedSupplierTrade,AuditEvent,utcnow
+from app.models import Organization,User,Member,Verification,CompanyClaim,Outbox,Notification,Contact,ContactChannel,ContactImportSource,ContactCapability,ContactSupplierTrade,StoredFile,Capability,Category,Material,ImportedSupplierTrade,AuditEvent,SupplierProduct,SupplierBrandPartner,SupplierAccessToken,OrganizationLocation,Invitation,Quotation,utcnow
 from app.modules.auth.router import norm_phone, norm_email
 from app.identity import normalize_phone as normalize_business_phone
 from app.security import current_user,admin_user,org_member,audit
 from app.schemas import OrgCreate,OrgUpdate,VerifyCreate,ClaimCreate,Decision,AdminSupplierCreate
 from app.serializers import record
 from app.config import get_settings
+from app.storage import delete_object
 from app.profile_schema import missing_profile_columns
 from fastapi.responses import FileResponse,RedirectResponse
 from pathlib import Path
@@ -30,6 +31,7 @@ from app.modules.organizations.claims import (
     search_claimable_suppliers,
     serialize_claim_details,
 )
+from app.modules.organizations.identity import normalize_company_name, normalize_identifier, normalize_domain, match_organization, is_candidate
 
 router=APIRouter(prefix='/organizations',tags=['Organizations & Verification'])
 
@@ -68,6 +70,93 @@ class SupplierContactAdminInput(BaseModel):
     phone: str | None = Field(default=None, max_length=300)
     fax: str | None = Field(default=None, max_length=80)
     is_primary: bool | None = None
+
+class OrganizationDeletionRequest(BaseModel):
+    confirm: bool = False
+    reason: str = Field(min_length=4, max_length=500)
+    exact_name: str | None = Field(default=None, max_length=220)
+
+def _organization_deletion_counts(db, org_id: str) -> dict:
+    def count(model, *conditions): return int(db.scalar(select(func.count()).select_from(model).where(*conditions)) or 0)
+    return {
+        'users': count(Member, Member.organization_id == org_id),
+        'contacts': count(Contact, Contact.org_id == org_id),
+        'products': count(SupplierProduct, SupplierProduct.org_id == org_id),
+        'capabilities': count(Capability, Capability.org_id == org_id),
+        'branches': count(OrganizationLocation, OrganizationLocation.org_id == org_id),
+        'files': count(StoredFile, StoredFile.organization_id == org_id, StoredFile.deleted_at.is_(None)),
+        'rfqs': count(Invitation, Invitation.supplier_org_id == org_id) if 'Invitation' in globals() else 0,
+        'quotations': count(Quotation, Quotation.supplier_org_id == org_id) if 'Quotation' in globals() else 0,
+    }
+
+@router.get('/admin/companies/{org_id}/deletion-preview')
+def organization_deletion_preview(org_id: str, admin: User = Depends(admin_user), db: Session = Depends(get_db)):
+    org = db.get(Organization, org_id)
+    if not org: raise HTTPException(404, 'Organization not found')
+    counts = _organization_deletion_counts(db, org_id)
+    owned_files = db.scalars(select(StoredFile).where(StoredFile.organization_id == org_id, StoredFile.status == 'available', StoredFile.deleted_at.is_(None), StoredFile.entity_type.not_in({'rfq', 'quotation', 'purchase_order'}))).all()
+    retained = ['audit events']
+    if counts['rfqs'] or counts['quotations']:
+        retained += ['RFQ invitations', 'quotations and procurement history']
+    return {'organization': {'id':org.id, 'name':org.name, 'is_supplier':org.is_supplier, 'is_buyer':org.is_buyer},
+        'counts':counts, 'permanently_deleted': ['memberships', 'contacts', 'capabilities', 'products', 'branches', 'eligible file metadata'],
+        'retained':retained, 'requires_exact_name': True}
+
+@router.post('/admin/companies/{org_id}/deactivate')
+def deactivate_organization(org_id: str, payload: OrganizationDeletionRequest, admin: User = Depends(admin_user), db: Session = Depends(get_db)):
+    org = db.scalar(select(Organization).where(Organization.id == org_id).with_for_update())
+    if not org: raise HTTPException(404, 'Organization not found')
+    if not payload.confirm: raise HTTPException(422, 'Explicit confirmation is required')
+    org.is_active = False
+    audit(db, admin, 'organization.deactivated', org.id, org.id, reason=payload.reason)
+    db.commit(); return {'deactivated': True, 'organization_id': org.id}
+
+@router.post('/admin/companies/{org_id}/permanent-delete')
+def permanently_delete_organization(org_id: str, payload: OrganizationDeletionRequest, admin: User = Depends(admin_user), db: Session = Depends(get_db)):
+    org = db.scalar(select(Organization).where(Organization.id == org_id).with_for_update())
+    if not org: raise HTTPException(404, 'Organization not found')
+    if not payload.confirm: raise HTTPException(422, 'Second confirmation is required')
+    if payload.exact_name != org.name: raise HTTPException(422, 'Type the exact organization name to permanently delete it')
+    counts = _organization_deletion_counts(db, org_id)
+    # Historical procurement rows retain immutable supplier snapshots and their
+    # foreign keys.  Remove exclusive tenant data, then anonymize that shell.
+    for model, column in ((SupplierAccessToken, SupplierAccessToken.supplier_org_id),
+                          (SupplierBrandPartner, SupplierBrandPartner.org_id),
+                          (ContactSupplierTrade, ContactSupplierTrade.org_id),
+                          (ContactCapability, ContactCapability.contact_id),
+                          (ContactChannel, ContactChannel.org_id),
+                          (ContactImportSource, ContactImportSource.org_id),
+                          (Contact, Contact.org_id), (Capability, Capability.org_id),
+                          (SupplierProduct, SupplierProduct.org_id),
+                          (OrganizationLocation, OrganizationLocation.org_id),
+                          (Member, Member.organization_id)):
+        # ContactCapability has no org_id; it is cleared with contacts via CASCADE
+        if column.key == 'contact_id': continue
+        db.execute(delete(model).where(column == org_id))
+    db.execute(update(StoredFile).where(StoredFile.organization_id == org_id, StoredFile.deleted_at.is_(None)).values(deleted_at=utcnow(), status='deleted'))
+    # Preserve the historical organization FK without exposing personal or
+    # directory data.  This is a tombstone, not an archive: login/matching/search
+    # all require is_active and the original tenant data is removed above.
+    org.name = f'Deleted organization {org.id[:8]}'
+    org.name_normalized = normalize_company_name(org.name)
+    org.country = org.city = org.address = org.website = org.trading_name = None
+    org.description = org.contact_name = org.designation = org.business_email = org.business_phone = None
+    org.cr_number = org.vat_number = org.logo_file_id = None
+    org.is_active = False; org.is_supplier = False; org.is_buyer = False
+    audit(db, admin, 'organization.permanently_deleted', org.id, org.id, reason=payload.reason, counts=counts,
+          retained=['RFQ and quotation history', 'audit events'], removed=['exclusive memberships', 'contacts', 'capabilities', 'products', 'branches', 'file metadata'])
+    try: db.commit()
+    except IntegrityError as exc:
+        db.rollback(); raise HTTPException(409, 'Organization has a dependency that requires review; no changes were saved') from exc
+    storage = {'attempted': len(owned_files), 'deleted': 0, 'failed': []}
+    for stored in owned_files:
+        try:
+            delete_object(stored.bucket_type, stored.object_key)
+            storage['deleted'] += 1
+        except Exception as exc:  # storage retry worker can safely retry by file id
+            storage['failed'].append({'file_id': stored.id, 'error': type(exc).__name__})
+    return {'deleted': True, 'organization_id': org_id, 'status': 'permanently_deleted', 'counts': counts,
+            'retained': ['RFQ and quotation history', 'audit events'], 'storage_cleanup': storage}
 
 class ContactChannelAdminInput(BaseModel):
     kind: str = Field(pattern='^(email|phone|fax)$')
@@ -265,7 +354,7 @@ def admin_update_supplier(org_id:str,payload:SupplierProfileAdminUpdate,admin:Us
     for key,value in values.items():
         if value is not None and isinstance(value,str): value=value.strip() or None
         setattr(org,key,value)
-    if 'name' in values and org.name: org.name_normalized=org.name.strip().casefold()
+    if 'name' in values and org.name: org.name_normalized=normalize_company_name(org.name)
     _refresh_supplier_profile_status(org,db)
     audit(db,admin,'supplier.profile_updated',org_id,org_id,fields=list(values))
     db.commit(); return {'saved':True,'profile_status':org.profile_status}
@@ -733,9 +822,18 @@ def mine(company_role:str|None=None,search:ListSearch=Depends(),user:User=Depend
 
 @router.post('/admin/suppliers',status_code=201,response_model=OrganizationOut)
 def create_supplier(payload:AdminSupplierCreate,admin:User=Depends(admin_user),db:Session=Depends(get_db)):
-    normalized=payload.name.strip().casefold()
-    if db.scalar(select(Organization.id).where(Organization.name_normalized==normalized,Organization.is_supplier.is_(True))):
-        raise HTTPException(409,'A supplier with this company name already exists')
+    normalized=normalize_company_name(payload.name)
+    # The endpoint below is advisory, but creation is guarded by the same
+    # deterministic check so clients cannot bypass duplicate protection.
+    candidates = []
+    for existing in db.scalars(select(Organization).where(Organization.is_supplier.is_(True), Organization.is_active.is_(True))).all():
+        score, signals = match_organization(existing, payload)
+        if is_candidate(score, signals):
+            candidates.append((existing, score, signals))
+    if candidates and not (payload.separate_legal_entity and payload.override_reason and (payload.cr_number or payload.vat_number)):
+        existing, score, signals = max(candidates, key=lambda item: (item[1], item[0].created_at, item[0].id))
+        raise HTTPException(409, {'code':'supplier_duplicate_candidate', 'message':'An existing supplier may match this company.',
+            'supplier': _duplicate_supplier_summary(db, existing, score, signals)})
     org=Organization(name=payload.name.strip(),name_normalized=normalized,country=payload.country,address=payload.address,
                      description=payload.description,cr_number=payload.cr_number,vat_number=payload.vat_number,city=payload.city,website=payload.website,
                      is_buyer=False,is_supplier=True,source='admin_created',verified_status='verified',profile_status='draft' if payload.draft else 'incomplete')
@@ -788,6 +886,9 @@ def create_supplier(payload:AdminSupplierCreate,admin:User=Depends(admin_user),d
         reviewer_notes='Automatically verified when created by an authenticated administrator.',reviewed_at=__import__('datetime').datetime.now(__import__('datetime').UTC))
     db.add(verification);db.flush()
     audit(db,admin,'supplier.created_by_admin',org.id,org.id)
+    if payload.separate_legal_entity:
+        audit(db,admin,'supplier.separate_legal_entity_override',org.id,org.id,reason=payload.override_reason,
+              unique_identifiers={'cr_number':payload.cr_number,'vat_number':payload.vat_number})
     audit(db,admin,'supplier.automatically_verified',org.id,verification.id,source='admin_created')
     audit(db,admin,'supplier.contacts_and_categories_created',org.id,org.id,contacts=len(contact_inputs))
     try:
@@ -797,6 +898,24 @@ def create_supplier(payload:AdminSupplierCreate,admin:User=Depends(admin_user),d
         raise HTTPException(409, 'A supplier with these company details already exists') from exc
     db.refresh(org)
     return record(org)
+
+def _duplicate_supplier_summary(db, org, score: int, signals: list[str]) -> dict:
+    return {'id':org.id, 'company_name':org.name, 'city':org.city, 'country':org.country,
+        'cr_number':org.cr_number, 'vat_number':org.vat_number, 'verification_status':org.verified_status,
+        'products_count':db.scalar(select(func.count(SupplierProduct.id)).where(SupplierProduct.org_id==org.id)) or 0,
+        'capabilities_count':db.scalar(select(func.count(Capability.id)).where(Capability.org_id==org.id)) or 0,
+        'contacts_count':db.scalar(select(func.count(Contact.id)).where(Contact.org_id==org.id, Contact.deleted_at.is_(None), Contact.merged_into_contact_id.is_(None))) or 0,
+        'confidence_score':score, 'match_signals':signals}
+
+@router.post('/admin/suppliers/duplicate-check')
+def duplicate_supplier_check(payload: AdminSupplierCreate, admin: User = Depends(admin_user), db: Session = Depends(get_db)):
+    """Return deterministic candidates without creating a draft or changing state."""
+    results=[]
+    for org in db.scalars(select(Organization).where(Organization.is_supplier.is_(True), Organization.is_active.is_(True))).all():
+        score, signals = match_organization(org, payload)
+        if is_candidate(score, signals): results.append(_duplicate_supplier_summary(db, org, score, signals))
+    results.sort(key=lambda item: (-item['confidence_score'], item['company_name'] or '', item['id']))
+    return {'matches':results, 'can_create_separate':True if not results else False}
 
 @router.post('/admin/suppliers/{org_id}/finish-draft')
 def finish_supplier_draft(org_id:str,admin:User=Depends(admin_user),db:Session=Depends(get_db)):

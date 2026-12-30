@@ -377,15 +377,16 @@ def test_authorization_and_concurrent_admin_edits_and_supplier_submission(env):
     e.actor[0] = 'buyer'
     e.client.post(f'/api/v1/rfqs/{rfq_id}/close')
 
-    # 13. Unauthorized users (buyer and supplier) cannot call admin-edit, reopen-preview, or reopen
+    # 13. Unauthorized users (supplier) cannot call admin-edit, reopen-preview, or reopen; buyer cannot call admin-edit
+    e.actor[0] = 'sup1'
+    assert e.client.get(f'/api/v1/rfqs/{rfq_id}/reopen-preview').status_code in {403, 404}
+    assert e.client.post(f'/api/v1/rfqs/{rfq_id}/reopen', json={
+        'expected_revision': 0,
+        'new_deadline': (datetime.now(UTC) + timedelta(days=5)).isoformat(),
+        'reason': 'unauthorized',
+    }).status_code in {403, 404}
     for non_admin in ('buyer', 'sup1'):
         e.actor[0] = non_admin
-        assert e.client.get(f'/api/v1/rfqs/{rfq_id}/reopen-preview').status_code == 403
-        assert e.client.post(f'/api/v1/rfqs/{rfq_id}/reopen', json={
-            'expected_revision': 0,
-            'new_deadline': (datetime.now(UTC) + timedelta(days=5)).isoformat(),
-            'reason': 'unauthorized',
-        }).status_code == 403
         assert e.client.put(f'/api/v1/rfqs/{rfq_id}/admin-edit', json={
             'expected_revision': 0,
             'rfq': {

@@ -26,6 +26,7 @@ type Contact = {id: string; name?: string | null; role?: string | null; email?: 
   assigned_capabilities?: {capability_id: string; category_id: string; category: string; materials: string[]; material_ids?: string[] | null; is_primary: boolean}[]};
 type Detail = {company: Record<string, string | null>; contacts: Contact[]; capabilities?: {id: string; main_category: string; subcategory?: string | null; materials: {id: string; name: string}[]}[]; status: {profile_status: string}};
 type Assignment = {category_id: string; material_ids: string[]; is_primary: boolean};
+type DuplicateMatch = {id: string; company_name: string; city?: string | null; country?: string | null; cr_number?: string | null; vat_number?: string | null; verification_status?: string; products_count: number; capabilities_count: number; contacts_count: number; confidence_score: number; match_signals: string[]};
 
 const emptyCompany = (): Company => ({name: '', country: 'Saudi Arabia', city: '', address: '', website: '', cr_number: '', vat_number: '', business_email: '', business_phone: '', description: ''});
 
@@ -43,6 +44,7 @@ export function SupplierWizard({supplierId: initialId, initialStep = 0, onClose,
   const [step, setStep] = useState(initialId ? initialStep : 0);
   const [company, setCompany] = useState<Company>(emptyCompany);
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const [duplicate, setDuplicate] = useState<DuplicateMatch | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const submitting = useRef(false);
   const [recoverableDraft, setRecoverableDraft] = useState('');
@@ -85,6 +87,8 @@ export function SupplierWizard({supplierId: initialId, initialStep = 0, onClose,
     try {
       const values = Object.fromEntries(Object.entries(company).map(([k, v]) => [k, v.trim() || null]));
       if (!supplierId) {
+        const check = await api<{matches: DuplicateMatch[]}>('organizations/admin/suppliers/duplicate-check', {method: 'POST', body: json({...values, name: company.name.trim(), contacts: [], draft: true})});
+        if (check.matches?.length) { setDuplicate(check.matches[0]); return false; }
         const created = await api<{id: string}>('organizations/admin/suppliers', {method: 'POST', body: json({...values, name: company.name.trim(), contacts: [], draft: true})});
         setSupplierId(created.id);
         try { localStorage.setItem('procumaterial:supplier-draft', created.id); } catch {/* Storage may be unavailable. */}
@@ -99,7 +103,7 @@ export function SupplierWizard({supplierId: initialId, initialStep = 0, onClose,
       }
       onChanged();
       return true;
-    } catch (e) { const message=errorText(e, t('Unable to save supplier')); if (e instanceof ApiError) setFieldErrors(e.fieldErrors); setError(message); toast.error(t(e instanceof ApiError && e.status === 409 ? 'Supplier already exists' : 'Unable to save supplier'), e instanceof ApiError && e.status === 422 ? t('Check the highlighted fields.') : message); return false; }
+    } catch (e) { const message=errorText(e, t('Unable to save supplier')); if (e instanceof ApiError) { setFieldErrors(e.fieldErrors); const detail = e.detail as {code?: string; supplier?: DuplicateMatch} | null; if (e.status === 409 && detail?.code === 'supplier_duplicate_candidate' && detail.supplier) { setDuplicate(detail.supplier); return false; } } setError(message); toast.error(t(e instanceof ApiError && e.status === 409 ? 'Supplier already exists' : 'Unable to save supplier'), e instanceof ApiError && e.status === 422 ? t('Check the highlighted fields.') : message); return false; }
     finally { setBusy(false); }
   }
 
@@ -156,6 +160,18 @@ export function SupplierWizard({supplierId: initialId, initialStep = 0, onClose,
     <div className="admin-modal-body sd-body">
       <h3 className="sc-current-step">{t(STEPS[step])}</h3>
       {error && <p className="notice warn" role="alert">{error}</p>}
+      {duplicate && <section className="notice warn" role="alert" aria-label={t('Existing supplier match')}>
+        <h3>{t('An existing supplier may match this company')}</h3>
+        <p><strong>{duplicate.company_name}</strong> · {[duplicate.city, duplicate.country].filter(Boolean).join(', ') || t('Location not provided')}</p>
+        <p>{t('CR number')}: {duplicate.cr_number || '—'} · {t('VAT number')}: {duplicate.vat_number || '—'}</p>
+        <p>{t('Verification')}: {duplicate.verification_status || '—'} · {t('Products')}: {duplicate.products_count} · {t('Capabilities')}: {duplicate.capabilities_count} · {t('Contacts')}: {duplicate.contacts_count}</p>
+        <div className="sc-actions">
+          <Button type="button" onClick={() => { setSupplierId(duplicate.id); setDuplicate(null); setStep(1); }}>{t('Open existing supplier')}</Button>
+          <Button type="button" variant="outline" onClick={() => { setSupplierId(duplicate.id); setDuplicate(null); setStep(1); }}>{t('Add products & capabilities')}</Button>
+          <Button type="button" variant="outline" onClick={() => { setSupplierId(duplicate.id); setDuplicate(null); setStep(2); }}>{t('Add contact persons')}</Button>
+          <Button type="button" variant="ghost" onClick={() => setDuplicate(null)}>{t('Review and continue editing')}</Button>
+        </div>
+      </section>}
       {step === 0 && <form className="sc-company" onSubmit={e => { e.preventDefault(); void next(); }}>
         <div className="sd-form-grid">{COMPANY_FIELDS.map(([key, label, type]) => <label className="field" key={key}>{t(label)}{key === 'name' && ' *'}
           <input type={type || 'text'} required={key === 'name'} aria-invalid={!!fieldErrors[key]} value={company[key] || ''} maxLength={key === 'business_phone' ? 30 : 300} onChange={e => setCompany({...company, [key]: e.target.value})}/>{fieldErrors[key] && <small role="alert">{fieldErrors[key]}</small>}</label>)}
