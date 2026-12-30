@@ -5,7 +5,7 @@ from sqlalchemy.pool import StaticPool
 from sqlalchemy.orm import sessionmaker
 
 from app.database import Base, get_db
-from app.models import AuditEvent, Capability, Category, Contact, Material, Organization, User, Verification
+from app.models import AuditEvent, Capability, Category, Contact, Material, Organization, StoredFile, User, Verification
 from app.modules.organizations.router import router
 from app.security import admin_user, current_user
 from app.modules.capabilities.public_details import published_details
@@ -116,6 +116,87 @@ def test_supplier_delete_without_reason_is_admin_only_and_preserves_related_reco
             assert db.get(Contact,ids['contact']) is not None
             assert db.scalar(select(Capability).where(Capability.org_id==ids['org'])) is not None
             assert db.scalar(select(AuditEvent).where(AuditEvent.action=='supplier.archived',AuditEvent.org_id==ids['org']))
+    finally:
+        client.close();engine.dispose()
+
+
+def test_supplier_permanent_delete_removes_exclusive_data_and_keeps_audit_tombstone():
+    client,sessions,engine,ids,app=setup_client()
+    try:
+        set_actor(app,sessions,ids['admin'])
+        preview=client.get(f"/organizations/admin/companies/{ids['org']}/deletion-preview")
+        assert preview.status_code==200, preview.text
+        response=client.post(f"/organizations/admin/companies/{ids['org']}/permanent-delete",
+                             json={'confirm':True,'reason':'Supplier account removal','exact_name':'Incomplete Supplier'},
+                             headers={'X-Request-ID':'permanent-delete-test'})
+        assert response.status_code==200, response.text
+        assert response.json()['status']=='permanently_deleted'
+        assert response.json()['request_id']
+        with sessions() as db:
+            org=db.get(Organization,ids['org'])
+            assert org is not None and org.is_active is False and org.is_supplier is False
+            assert db.scalar(select(Contact).where(Contact.org_id==ids['org'])) is None
+            assert db.scalar(select(Capability).where(Capability.org_id==ids['org'])) is None
+            assert db.scalar(select(AuditEvent).where(AuditEvent.action=='organization.permanently_deleted',AuditEvent.org_id==ids['org'])) is not None
+    finally:
+        client.close();engine.dispose()
+
+
+def test_supplier_permanent_delete_rolls_back_when_deletion_stage_fails(monkeypatch):
+    client,sessions,engine,ids,app=setup_client()
+    try:
+        set_actor(app,sessions,ids['admin'])
+        import app.modules.organizations.router as organizations_router
+        monkeypatch.setattr(organizations_router, 'normalize_company_name', lambda _: (_ for _ in ()).throw(RuntimeError('test failure')))
+        response=client.post(f"/organizations/admin/companies/{ids['org']}/permanent-delete",
+                             json={'confirm':True,'reason':'Supplier account removal','exact_name':'Incomplete Supplier'})
+        assert response.status_code==500, response.text
+        assert response.json()['detail'].startswith('Permanent deletion failed. Request ID: ')
+        with sessions() as db:
+            assert db.get(Organization,ids['org']).is_active is True
+            assert db.scalar(select(Contact).where(Contact.org_id==ids['org'])) is not None
+            assert db.scalar(select(Capability).where(Capability.org_id==ids['org'])) is not None
+            assert db.scalar(select(AuditEvent).where(AuditEvent.action=='organization.permanently_deleted',AuditEvent.org_id==ids['org'])) is None
+    finally:
+        client.close();engine.dispose()
+
+
+def test_repeated_supplier_permanent_delete_does_not_resubmit():
+    client,sessions,engine,ids,app=setup_client()
+    try:
+        set_actor(app,sessions,ids['admin'])
+        path=f"/organizations/admin/companies/{ids['org']}/permanent-delete"
+        payload={'confirm':True,'reason':'Supplier account removal','exact_name':'Incomplete Supplier'}
+        assert client.post(path,json=payload).status_code==200
+        second=client.post(path,json=payload)
+        assert second.status_code==422
+        with sessions() as db:
+            assert db.scalar(select(AuditEvent.id).where(AuditEvent.action=='organization.permanently_deleted',AuditEvent.org_id==ids['org']))
+            assert db.scalar(select(Contact).where(Contact.org_id==ids['org'])) is None
+    finally:
+        client.close();engine.dispose()
+
+
+def test_supplier_permanent_delete_reports_partial_r2_cleanup_without_rollback(monkeypatch):
+    client,sessions,engine,ids,app=setup_client()
+    try:
+        set_actor(app,sessions,ids['admin'])
+        with sessions() as db:
+            db.add(StoredFile(bucket_type='private',object_key='private/test-delete',original_filename='proof.pdf',
+                              safe_filename='proof.pdf',content_type='application/pdf',file_extension='.pdf',
+                              size_bytes=10,purpose='verification_document',status='available',
+                              organization_id=ids['org'],entity_type='organization',entity_id=ids['org']))
+            db.commit()
+        import app.modules.organizations.router as organizations_router
+        monkeypatch.setattr(organizations_router, 'delete_object', lambda *_: (_ for _ in ()).throw(OSError('R2 unavailable')))
+        response=client.post(f"/organizations/admin/companies/{ids['org']}/permanent-delete",
+                             json={'confirm':True,'reason':'Supplier account removal','exact_name':'Incomplete Supplier'})
+        assert response.status_code==200, response.text
+        cleanup=response.json()['storage_cleanup']
+        assert cleanup['attempted']==1 and cleanup['deleted']==0 and len(cleanup['failed'])==1
+        with sessions() as db:
+            file=db.scalar(select(StoredFile).where(StoredFile.organization_id==ids['org']))
+            assert file.status=='deleted' and file.deleted_at is not None
     finally:
         client.close();engine.dispose()
 

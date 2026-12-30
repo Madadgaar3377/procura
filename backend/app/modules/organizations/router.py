@@ -5,10 +5,15 @@ import os, uuid
 from types import SimpleNamespace
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File, Query
 from sqlalchemy.orm import Session
-from sqlalchemy import select, or_, func, literal, delete, update
+from sqlalchemy import select, or_, func, literal, delete, update as sa_update
 from sqlalchemy.exc import IntegrityError
 from app.database import get_db
-from app.models import Organization,User,Member,Verification,CompanyClaim,Outbox,Notification,Contact,ContactChannel,ContactImportSource,ContactCapability,ContactSupplierTrade,StoredFile,Capability,Category,Material,ImportedSupplierTrade,AuditEvent,SupplierProduct,SupplierBrandPartner,SupplierAccessToken,OrganizationLocation,Invitation,Quotation,utcnow
+from app.models import (Organization, User, Member, Verification, CompanyClaim, Outbox, Notification,
+    Contact, ContactChannel, ContactImportSource, ContactCapability, ContactSupplierTrade, StoredFile,
+    Capability, Category, Material, ImportedSupplierTrade, AuditEvent, SupplierProduct,
+    SupplierBrandPartner, SupplierBrandCategory, SupplierAccessToken, OrganizationLocation,
+    SupplierProfileDetails, PublicProfileConsent, PriceBookItem, Subscription, Promotion,
+    Invitation, Quotation, utcnow)
 from app.modules.auth.router import norm_phone, norm_email
 from app.identity import normalize_phone as normalize_business_phone
 from app.security import current_user,admin_user,org_member,audit
@@ -21,6 +26,7 @@ from fastapi.responses import FileResponse,RedirectResponse
 from pathlib import Path
 from pydantic import BaseModel, Field, field_validator
 import re
+import logging
 
 from app.modules.organizations.public_profile import router as public_profile_router
 from app.modules.organizations.supplier_admin import router as supplier_admin_router, detail_extensions, split_discipline
@@ -34,6 +40,7 @@ from app.modules.organizations.claims import (
 from app.modules.organizations.identity import normalize_company_name, normalize_identifier, normalize_domain, match_organization, is_candidate
 
 router=APIRouter(prefix='/organizations',tags=['Organizations & Verification'])
+logger = logging.getLogger(__name__)
 
 class SupplierProfileAdminUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=2, max_length=220)
@@ -89,12 +96,21 @@ def _organization_deletion_counts(db, org_id: str) -> dict:
         'quotations': count(Quotation, Quotation.supplier_org_id == org_id) if 'Quotation' in globals() else 0,
     }
 
+def _eligible_organization_files(db, org_id: str) -> list[StoredFile]:
+    """Files owned by the supplier itself; procurement history files are retained."""
+    return db.scalars(select(StoredFile).where(
+        StoredFile.organization_id == org_id,
+        StoredFile.status == 'available',
+        StoredFile.deleted_at.is_(None),
+        StoredFile.entity_type.not_in({'rfq', 'rfq_revision', 'quotation', 'purchase_order'}),
+    )).all()
+
 @router.get('/admin/companies/{org_id}/deletion-preview')
 def organization_deletion_preview(org_id: str, admin: User = Depends(admin_user), db: Session = Depends(get_db)):
     org = db.get(Organization, org_id)
     if not org: raise HTTPException(404, 'Organization not found')
     counts = _organization_deletion_counts(db, org_id)
-    owned_files = db.scalars(select(StoredFile).where(StoredFile.organization_id == org_id, StoredFile.status == 'available', StoredFile.deleted_at.is_(None), StoredFile.entity_type.not_in({'rfq', 'quotation', 'purchase_order'}))).all()
+    owned_files = _eligible_organization_files(db, org_id)
     retained = ['audit events']
     if counts['rfqs'] or counts['quotations']:
         retained += ['RFQ invitations', 'quotations and procurement history']
@@ -112,51 +128,96 @@ def deactivate_organization(org_id: str, payload: OrganizationDeletionRequest, a
     db.commit(); return {'deactivated': True, 'organization_id': org.id}
 
 @router.post('/admin/companies/{org_id}/permanent-delete')
-def permanently_delete_organization(org_id: str, payload: OrganizationDeletionRequest, admin: User = Depends(admin_user), db: Session = Depends(get_db)):
-    org = db.scalar(select(Organization).where(Organization.id == org_id).with_for_update())
-    if not org: raise HTTPException(404, 'Organization not found')
-    if not payload.confirm: raise HTTPException(422, 'Second confirmation is required')
-    if payload.exact_name != org.name: raise HTTPException(422, 'Type the exact organization name to permanently delete it')
-    counts = _organization_deletion_counts(db, org_id)
-    # Historical procurement rows retain immutable supplier snapshots and their
-    # foreign keys.  Remove exclusive tenant data, then anonymize that shell.
-    for model, column in ((SupplierAccessToken, SupplierAccessToken.supplier_org_id),
-                          (SupplierBrandPartner, SupplierBrandPartner.org_id),
-                          (ContactSupplierTrade, ContactSupplierTrade.org_id),
-                          (ContactCapability, ContactCapability.contact_id),
-                          (ContactChannel, ContactChannel.org_id),
-                          (ContactImportSource, ContactImportSource.org_id),
-                          (Contact, Contact.org_id), (Capability, Capability.org_id),
-                          (SupplierProduct, SupplierProduct.org_id),
-                          (OrganizationLocation, OrganizationLocation.org_id),
-                          (Member, Member.organization_id)):
-        # ContactCapability has no org_id; it is cleared with contacts via CASCADE
-        if column.key == 'contact_id': continue
-        db.execute(delete(model).where(column == org_id))
-    db.execute(update(StoredFile).where(StoredFile.organization_id == org_id, StoredFile.deleted_at.is_(None)).values(deleted_at=utcnow(), status='deleted'))
-    # Preserve the historical organization FK without exposing personal or
-    # directory data.  This is a tombstone, not an archive: login/matching/search
-    # all require is_active and the original tenant data is removed above.
-    org.name = f'Deleted organization {org.id[:8]}'
-    org.name_normalized = normalize_company_name(org.name)
-    org.country = org.city = org.address = org.website = org.trading_name = None
-    org.description = org.contact_name = org.designation = org.business_email = org.business_phone = None
-    org.cr_number = org.vat_number = org.logo_file_id = None
-    org.is_active = False; org.is_supplier = False; org.is_buyer = False
-    audit(db, admin, 'organization.permanently_deleted', org.id, org.id, reason=payload.reason, counts=counts,
-          retained=['RFQ and quotation history', 'audit events'], removed=['exclusive memberships', 'contacts', 'capabilities', 'products', 'branches', 'file metadata'])
-    try: db.commit()
+def permanently_delete_organization(org_id: str, payload: OrganizationDeletionRequest,
+                                    request: Request, admin: User = Depends(admin_user),
+                                    db: Session = Depends(get_db)):
+    request_id = getattr(request.state, 'correlation_id', str(uuid.uuid4()))
+    stage = 'load'
+    try:
+        org = db.scalar(select(Organization).where(Organization.id == org_id).with_for_update())
+        if not org: raise HTTPException(404, 'Organization not found')
+        if not payload.confirm: raise HTTPException(422, 'Second confirmation is required')
+        if payload.exact_name != org.name:
+            raise HTTPException(422, 'Type the exact organization name to permanently delete it')
+
+        counts = _organization_deletion_counts(db, org_id)
+        owned_files = _eligible_organization_files(db, org_id)
+        stage = 'delete_exclusive_tenant_data'
+
+        # These rows belong only to the supplier.  ContactSupplierTrade has no
+        # org_id: remove it through its contact/trade foreign keys before either
+        # parent table is deleted.
+        contact_ids = select(Contact.id).where(Contact.org_id == org_id)
+        trade_ids = select(ImportedSupplierTrade.id).where(ImportedSupplierTrade.org_id == org_id)
+        db.execute(delete(ContactSupplierTrade).where(or_(
+            ContactSupplierTrade.contact_id.in_(contact_ids),
+            ContactSupplierTrade.trade_id.in_(trade_ids),
+        )))
+        db.execute(delete(ContactCapability).where(ContactCapability.contact_id.in_(contact_ids)))
+        db.execute(delete(SupplierBrandCategory).where(SupplierBrandCategory.partner_id.in_(
+            select(SupplierBrandPartner.id).where(SupplierBrandPartner.org_id == org_id))))
+        for model, column in (
+            (SupplierAccessToken, SupplierAccessToken.supplier_org_id),
+            (SupplierBrandPartner, SupplierBrandPartner.org_id),
+            (ContactChannel, ContactChannel.org_id),
+            (ContactImportSource, ContactImportSource.org_id),
+            (Contact, Contact.org_id),
+            (Capability, Capability.org_id),
+            (SupplierProduct, SupplierProduct.org_id),
+            (ImportedSupplierTrade, ImportedSupplierTrade.org_id),
+            (OrganizationLocation, OrganizationLocation.org_id),
+            (SupplierProfileDetails, SupplierProfileDetails.org_id),
+            (PublicProfileConsent, PublicProfileConsent.org_id),
+            (PriceBookItem, PriceBookItem.org_id),
+            (Subscription, Subscription.org_id),
+            (Promotion, Promotion.org_id),
+            (Member, Member.organization_id),
+        ):
+            db.execute(delete(model).where(column == org_id))
+        db.execute(sa_update(StoredFile).where(
+            StoredFile.id.in_([stored.id for stored in owned_files]),
+        ).values(deleted_at=utcnow(), status='deleted'))
+
+        # Preserve the historical organization FK without exposing personal or
+        # directory data. This is a tombstone, not an archive.
+        org.name = f'Deleted organization {org.id[:8]}'
+        org.name_normalized = normalize_company_name(org.name)
+        org.country = org.city = org.address = org.website = org.trading_name = None
+        org.description = org.contact_name = org.designation = org.business_email = org.business_phone = None
+        org.cr_number = org.vat_number = org.logo_file_id = None
+        org.is_active = False; org.is_supplier = False; org.is_buyer = False
+        audit(db, admin, 'organization.permanently_deleted', org.id, org.id, reason=payload.reason, counts=counts,
+              retained=['RFQ and quotation history', 'audit events'],
+              removed=['exclusive memberships', 'contacts', 'capabilities', 'products', 'branches', 'file metadata'])
+        stage = 'commit_database'
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
     except IntegrityError as exc:
-        db.rollback(); raise HTTPException(409, 'Organization has a dependency that requires review; no changes were saved') from exc
+        db.rollback()
+        logger.exception('organization_permanent_delete_failed request_id=%s organization_id=%s stage=%s exception=%s',
+                         request_id, org_id, stage, type(exc).__name__)
+        raise HTTPException(409, f'Organization has a dependency that requires review; no changes were saved. Request ID: {request_id}') from exc
+    except Exception as exc:
+        db.rollback()
+        logger.exception('organization_permanent_delete_failed request_id=%s organization_id=%s stage=%s exception=%s',
+                         request_id, org_id, stage, type(exc).__name__)
+        raise HTTPException(500, f'Permanent deletion failed. Request ID: {request_id}') from exc
+
+    stage = 'cleanup_storage'
     storage = {'attempted': len(owned_files), 'deleted': 0, 'failed': []}
     for stored in owned_files:
         try:
             delete_object(stored.bucket_type, stored.object_key)
             storage['deleted'] += 1
-        except Exception as exc:  # storage retry worker can safely retry by file id
+        except Exception as exc:  # file metadata remains retryable after DB success
+            logger.warning('organization_permanent_delete_storage_failed request_id=%s organization_id=%s file_id=%s exception=%s',
+                           request_id, org_id, stored.id, type(exc).__name__)
             storage['failed'].append({'file_id': stored.id, 'error': type(exc).__name__})
     return {'deleted': True, 'organization_id': org_id, 'status': 'permanently_deleted', 'counts': counts,
-            'retained': ['RFQ and quotation history', 'audit events'], 'storage_cleanup': storage}
+            'retained': ['RFQ and quotation history', 'audit events'], 'storage_cleanup': storage,
+            'request_id': request_id}
 
 class ContactChannelAdminInput(BaseModel):
     kind: str = Field(pattern='^(email|phone|fax)$')
