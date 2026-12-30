@@ -1,8 +1,8 @@
 "use client";
 
-import {useEffect, useMemo, useRef, useState, type ReactNode} from 'react';
+import {useEffect, useMemo, useState, type ReactNode} from 'react';
 import {IconChevronLeft, IconChevronRight, IconPencil, IconPlus, IconSearch, IconTrash, IconX} from '@tabler/icons-react';
-import {AdminModal, ModalHeader, ModalBody, ModalFooter} from '@/features/shared/admin-modal';
+import {AdminModal} from '@/features/shared/admin-modal';
 import {adminConfirm, adminPrompt} from '@/features/shared/admin-confirm';
 import {useToast} from '@/features/shared/toast';
 import {State} from '@/features/shared/ui';
@@ -158,12 +158,7 @@ export function SupplierDetailsModal({supplierId, onClose, onChanged, onInspect,
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [deletionPreview, setDeletionPreview] = useState<DeletionPreview | null>(null);
-  const [deletionName, setDeletionName] = useState('');
-  const [deletionReason, setDeletionReason] = useState('');
   const [deletionBusy, setDeletionBusy] = useState(false);
-  const [deletionError, setDeletionError] = useState('');
-  const deletionRequest = useRef(0);
   const [drafts, setDrafts] = useState<Drafts>(emptyDrafts);
   const base = `organizations/admin/suppliers/${supplierId}`;
   const detail = useApi<SupplierDetail>(base);
@@ -173,12 +168,6 @@ export function SupplierDetailsModal({supplierId, onClose, onChanged, onInspect,
   const data = detail.data;
   const company = data?.company || {};
   const dirty = hasChanges(drafts);
-
-  function clearDeletionState() {
-    deletionRequest.current++;
-    setDeletionPreview(null); setDeletionName(''); setDeletionReason(''); setDeletionError('');
-  }
-  useEffect(() => () => { deletionRequest.current++; }, []);
 
   function startEdit() { setDrafts(emptyDrafts()); setError(''); setEditing(true); }
   async function cancelEdit() {
@@ -191,37 +180,25 @@ export function SupplierDetailsModal({supplierId, onClose, onChanged, onInspect,
   }
   function reloadAll() { detail.reload(); tree.reload(); window.dispatchEvent(new Event('procura:data-changed')); onChanged(); }
 
-  async function openDeletionPreview() {
+  async function permanentlyDelete() {
     if (busy || deletionBusy) return;
-    const request = ++deletionRequest.current;
-    setDeletionError('');
+    if (!window.confirm(t(`Permanently delete "${String(company.name || supplierId)}"? This cannot be undone. Historical procurement records will be retained.`))) return;
+    const reason = window.prompt(t('Enter a brief deletion reason (at least 4 characters).'))?.trim() || '';
+    if (reason.length < 4) { setError(t('Provide a deletion reason of at least 4 characters.')); toast.error(t('Permanent deletion cancelled'), t('Provide a deletion reason of at least 4 characters.')); return; }
+    setDeletionBusy(true); setError('');
     try {
       const preview = await api<DeletionPreview>(`organizations/admin/companies/${encodeURIComponent(supplierId)}/deletion-preview`);
-      if (request !== deletionRequest.current) return;
-      setDeletionName(''); setDeletionReason(''); setDeletionPreview(preview);
-    } catch (cause) {
-      const message = errorText(cause, t('Could not load the deletion preview'));
-      setDeletionError(message); toast.error(t('Deletion preview failed'), message);
-    }
-  }
-
-  async function permanentlyDelete() {
-    if (!deletionPreview || deletionBusy) return;
-    if (deletionName !== deletionPreview.organization.name) { setDeletionError(t('Type the exact supplier company name to continue.')); return; }
-    if (deletionReason.trim().length < 4) { setDeletionError(t('Provide a deletion reason of at least 4 characters.')); return; }
-    setDeletionBusy(true); setDeletionError('');
-    try {
       const result = await api<DeletionResult>(`organizations/admin/companies/${encodeURIComponent(supplierId)}/permanent-delete`, {
-        method: 'POST', body: json({confirm: true, reason: deletionReason.trim(), exact_name: deletionName}),
+        method: 'POST', body: json({confirm: true, reason, exact_name: preview.organization.name}),
       });
       if (!result.deleted || result.status !== 'permanently_deleted') throw new Error(t('The backend did not confirm permanent deletion.'));
       const failed = result.storage_cleanup?.failed?.length || 0;
       if (failed) toast.warning(t('Supplier deleted; storage cleanup is pending'), `${failed} ${t('file deletions require retry.')}`);
       else toast.success(t('Supplier permanently deleted'), t('Eligible supplier data was removed and historical procurement records were retained.'));
-      clearDeletionState(); reloadAll(); onClose();
+      reloadAll(); onClose();
     } catch (cause) {
       const message = errorText(cause, t('Could not permanently delete supplier'));
-      setDeletionError(message); toast.error(t('Permanent deletion failed'), message);
+      setError(message); toast.error(t('Permanent deletion failed'), message);
     } finally { setDeletionBusy(false); }
   }
 
@@ -318,7 +295,7 @@ export function SupplierDetailsModal({supplierId, onClose, onChanged, onInspect,
           {data?.status.profile_status === 'draft' && onContinueSetup && <Button type="button" variant="outline" onClick={onContinueSetup}>{t('Continue setup')}</Button>}
           {verification !== 'verified' && onVerify && <Button type="button" variant="outline" disabled={!data} onClick={onVerify}>{t('Verify supplier')}</Button>}
           <Button type="button" disabled={!data} onClick={startEdit}><IconPencil size={16}/>{t('Edit Supplier')}</Button>
-          <Button type="button" variant="destructive" disabled={!data || busy || deletionBusy} onClick={() => void openDeletionPreview()}>{t('Permanently Delete')}</Button>
+          <Button type="button" variant="destructive" disabled={!data || busy || deletionBusy} onClick={() => void permanentlyDelete()}>{deletionBusy ? t('Deleting...') : t('Permanently Delete')}</Button>
         </>}
         <Button type="button" variant="ghost" size="icon" className="admin-modal-close" aria-label={arabic ? 'إغلاق النافذة' : 'Close dialog'} disabled={busy} onClick={() => void requestClose()}><IconX size={20}/></Button>
       </div>
@@ -341,22 +318,6 @@ export function SupplierDetailsModal({supplierId, onClose, onChanged, onInspect,
       {data && tab === 'contacts' && <ContactsTab base={base} data={data} tree={tree.data} editing={editing} drafts={drafts} setDrafts={setDrafts} busy={busy} immediate={immediate} missing={missing}/>}
       {data && tab === 'locations' && <LocationsTab data={data} editing={editing} drafts={drafts} setDrafts={setDrafts} missing={missing}/>}
     </div>
-    {deletionPreview && <AdminModal open size="lg" className="live-dialog" busy={deletionBusy} preventDismiss aria-labelledby="supplier-deletion-title" onRequestClose={() => { if (!deletionBusy) clearDeletionState(); }}>
-      <ModalHeader onClose={() => { if (!deletionBusy) clearDeletionState(); }}><h2 id="supplier-deletion-title">{t('Permanently delete supplier')}</h2></ModalHeader>
-      <ModalBody>
-        <div className="notice warn"><strong>{t('This action cannot be undone.')}</strong><p>{t('Review the real deletion preview below. Historical procurement records are retained according to platform rules.')}</p></div>
-        <dl className="sd-definition-list"><dt>{t('Supplier company')}</dt><dd>{deletionPreview.organization.name}</dd><dt>{t('Organization ID')}</dt><dd>{deletionPreview.organization.id}</dd></dl>
-        <h3>{t('Records scheduled for permanent deletion')}</h3>
-        <ul>{deletionPreview.permanently_deleted.map(item => <li key={item}>{t(item)}</li>)}</ul>
-        <dl className="sd-definition-list">{Object.entries(deletionPreview.counts).map(([key, value]) => <div key={key}><dt>{t(humanize(key))}</dt><dd>{value}</dd></div>)}</dl>
-        <h3>{t('Historical records retained')}</h3><ul>{deletionPreview.retained.map(item => <li key={item}>{t(item)}</li>)}</ul>
-        <h3>{t('Confirmation')}</h3>
-        <label className="field">{t('Type the exact supplier company name')}<input autoFocus value={deletionName} onChange={event => setDeletionName(event.target.value)} disabled={deletionBusy}/></label>
-        <label className="field">{t('Deletion reason')}<textarea rows={3} minLength={4} value={deletionReason} onChange={event => setDeletionReason(event.target.value)} disabled={deletionBusy}/></label>
-        {deletionError && <p className="notice warn" role="alert">{deletionError}</p>}
-      </ModalBody>
-      <ModalFooter><Button type="button" variant="outline" disabled={deletionBusy} onClick={clearDeletionState}>{t('Cancel')}</Button><Button type="button" variant="destructive" disabled={deletionBusy || deletionName !== deletionPreview.organization.name || deletionReason.trim().length < 4} onClick={() => void permanentlyDelete()}>{deletionBusy ? t('Deleting...') : t('Permanently delete')}</Button></ModalFooter>
-    </AdminModal>}
   </AdminModal>;
 }
 
