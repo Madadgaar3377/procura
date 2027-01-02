@@ -14,6 +14,7 @@ import {AdminCompanies,Verification,Taxonomy,Imports,AdminMembership,ContactInbo
 import BusinessDashboard from '@/features/dashboard/workspace';
 import AdminDashboard from '@/features/admin/dashboard';
 import AdminUsers from '@/features/admin/users';
+import { AuditLogPanel } from '@/features/admin/audit-log';
 import DocumentVerificationAdmin from '@/features/admin/document-verification';
 import Notifications from '@/features/notifications/workspace';
 import AdminNotificationDashboard from '@/features/notifications/admin-dashboard';
@@ -39,7 +40,7 @@ function Dashboard({role}:{role:string}){
  return <><Heading title={role==='admin'?t('Platform overview'):role==='buyer'?t('Buyer overview'):t('Supplier overview')} description={details}/><State loading={stats.loading||report.loading} error={stats.error||report.error}/>{role==='admin'?<div className="stat-grid">{Object.entries(stats.data||{}).map(([label,n])=><div className="stat-card" key={label}><div className="stat-top">{t(label.replaceAll('_',' '))}</div><div className="stat-value">{n}</div></div>)}</div>:<><div className="stat-grid">{metrics.map(([label,value])=><div className="stat-card" key={String(label)}><div className="stat-top">{t(String(label))}</div><div className="stat-value">{(value as number|undefined)??0}</div></div>)}</div><div className="panel"><h2>{t('Continue your work')}</h2><div className="live-actions"><Link href={`/app/${role}/company`}>{t('Company profile')}</Link><Link href={role==='buyer'?'/app/buyer/rfqs/new':'/app/supplier/inbox'}>{t(role==='buyer'?'Create an RFQ':'Review invitations')}</Link><Link href={`/app/${role}/quotations`}>{t('Quotations')}</Link></div></div></>}</>;
 }
 function Audit(){
- const {t}=useLocale();const q=useServerList<Schemas['AuditOut']>('admin/audit','Search audit log');return <><Heading title={t("Audit log")}/>{q.controls}<State {...q}/><DataTable paginate={false} rows={q.rows} columns={['created_at','action','actor_user_id','org_id','entity_id']}/></>;}
+ return <AuditLogPanel/>;}
 export default function LivePortal({role,current,entity}:{role:'buyer'|'supplier'|'admin';current:string;entity?:string}){
  const {t}=useLocale();
  if(current==='dashboard')return role==='admin'?<AdminDashboard/>:<BusinessDashboard role={role}/>;

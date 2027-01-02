@@ -18,9 +18,17 @@ def dashboard(admin:User=Depends(admin_user),db:Session=Depends(get_db)):
     count=lambda model: db.scalar(select(func.count()).select_from(model))
     return {'companies':count(Organization),'verified_suppliers':db.scalar(select(func.count()).select_from(Organization).where(Organization.is_supplier==True,Organization.verified_status=='verified')),'rfqs':count(RFQ),'quotes_submitted':db.scalar(select(func.count()).select_from(Quotation).where(Quotation.status=='submitted')),'invitations':count(Invitation),'supplier_capabilities':count(Capability),'imports':count(ImportBatch)}
 
-@router.get('/audit',response_model=list[AuditOut])
+@router.get('/audit')
 def logs(search:ListSearch=Depends(),admin:User=Depends(admin_user),db:Session=Depends(get_db)):
-    return [record(a) for a in db.scalars(search.apply(select(AuditEvent),AuditEvent.action,AuditEvent.org_id,AuditEvent.actor_user_id,AuditEvent.entity_id,order=(AuditEvent.created_at.desc(),AuditEvent.id))).all()]
+    from app.modules.admin.audit_details import enrich_audit_list
+    events=db.scalars(search.apply(select(AuditEvent),AuditEvent.action,AuditEvent.org_id,AuditEvent.actor_user_id,AuditEvent.entity_id,order=(AuditEvent.created_at.desc(),AuditEvent.id))).all()
+    return enrich_audit_list(db,list(events))
+
+
+@router.get('/audit/{event_id}')
+def audit_event_detail(event_id:str,admin:User=Depends(admin_user),db:Session=Depends(get_db)):
+    from app.modules.admin.audit_details import get_audit_event_detail
+    return get_audit_event_detail(db,event_id)
 
 @router.get('/settings')
 def platform_settings(admin:User=Depends(admin_user),db:Session=Depends(get_db)):

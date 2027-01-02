@@ -914,6 +914,9 @@
   "admin/audit": [
     "GET"
   ],
+  "admin/audit/{event_id}": [
+    "GET"
+  ],
   "admin/settings": [
     "GET",
     "PATCH"
